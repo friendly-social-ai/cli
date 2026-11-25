@@ -129,6 +129,13 @@ func (s Screen) actions() []ui.Action {
 		}
 	}
 
+	if s.composing && s.confirmThread {
+		return []ui.Action{
+			{Key: keys.Bind("send", keys.Common.Confirm, keys.Community.Post), Msg: submitMsg{}},
+			{Key: keys.Bind("cancel", keys.Common.Cancel), Msg: cancelThreadMsg{}},
+		}
+	}
+
 	if s.composing && s.menu {
 		return s.menuActions()
 	}
@@ -325,7 +332,7 @@ func (s Screen) menuView() string {
 // Typing reports whether the composer or the filter takes typed text. The menu, the preview and the discard
 // confirmation don't.
 func (s Screen) Typing() bool {
-	return s.composing && !s.previewing && !s.confirmDiscard && !s.menu || s.content.filter.Typing()
+	return s.composing && !s.previewing && !s.confirmDiscard && !s.confirmThread && !s.menu || s.content.filter.Typing()
 }
 
 // Unsaved reports whether the composer is open.
@@ -683,6 +690,8 @@ func (s Screen) composer() string {
 		parts = append(parts, s.menuView())
 	case s.confirmDiscard:
 		parts = append(parts, ui.DangerStyle.Render("Discard this draft? Press "+keys.Community.Discard.Key()+" again to confirm."))
+	case s.confirmThread:
+		parts = append(parts, ui.DangerStyle.Render("This reply starts a new thread, which can make the conversation harder to follow. Press "+keys.Common.Confirm.Key()+" to send."))
 	}
 
 	if found := s.suggestions(); len(found) > 0 {
@@ -706,7 +715,7 @@ func (s Screen) shortcodeQuery() string {
 
 // suggestions returns shortcodes for the one being typed in insert mode, unless esc hid them.
 func (s Screen) suggestions() []ui.Shortcode {
-	if !s.composing || s.previewing || s.menu || s.confirmDiscard || s.attaching || !s.content.field.Inserting() {
+	if !s.composing || s.previewing || s.menu || s.confirmDiscard || s.confirmThread || s.attaching || !s.content.field.Inserting() {
 		return nil
 	}
 

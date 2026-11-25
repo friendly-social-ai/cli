@@ -48,6 +48,7 @@ type (
 	pasteImageMsg    struct{}
 	cancelDeleteMsg  struct{}
 	submitMsg        struct{}
+	cancelThreadMsg  struct{}
 	refreshMsg       struct{}
 	moreMsg          struct{}
 	backMsg          struct{}
@@ -178,6 +179,8 @@ type Screen struct {
 	menu bool
 	// confirmDiscard asks to press the key again before the draft is gone
 	confirmDiscard bool
+	// confirmThread asks to send again before a reply starts a new thread
+	confirmThread bool
 	// composeOffset is the list scroll before the composer took room from it, restored when it closes
 	composeOffset int
 	// suggestion is the chosen shortcode suggestion or path completion. hidden is the shortcode esc hid suggestions for.
@@ -336,7 +339,7 @@ func (s Screen) submit() tea.Cmd {
 
 	if s.mode == modeList {
 		return s.request("posting", func() (tea.Msg, error) {
-			posted, err := s.service.post(s.user, text, nil)
+			posted, err := s.service.post(s.user, text, nil, false)
 			return doneMsg{posted: posted, err: err}, nil
 		})
 	}
@@ -347,11 +350,17 @@ func (s Screen) submit() tea.Cmd {
 		})
 	}
 
-	replyTo := s.replyTo.Descriptor()
+	replyTo, continueThread := s.replyTo.Descriptor(), s.threadEnd() && len(s.replies) == 0
 	return s.request("replying", func() (tea.Msg, error) {
-		posted, err := s.service.post(s.user, text, &replyTo)
+		posted, err := s.service.post(s.user, text, &replyTo, continueThread)
 		return doneMsg{posted: posted, err: err}, nil
 	})
+}
+
+// threadEnd reports whether the reply goes to the opened post and that post has parents, as the web checks before
+// it continues or splits a thread.
+func (s Screen) threadEnd() bool {
+	return s.mode == modePost && s.editing == nil && s.replyTo.Id == s.details.Post.Id && len(s.details.Upstream) > 0
 }
 
 func (s Screen) delete(id sdk.CommunityPostId) tea.Cmd {
@@ -888,7 +897,7 @@ func (s *Screen) closeComposer() {
 		s.content.list.SetPosition(cursor, s.composeOffset)
 	}
 
-	s.composing, s.previewing, s.menu, s.confirmDiscard = false, false, false, false
+	s.composing, s.previewing, s.menu, s.confirmDiscard, s.confirmThread = false, false, false, false, false
 	s.suggestion, s.hidden = 0, ""
 	s.content.field.Update(ui.UnfocusMsg{})
 	if s.editing != nil {
@@ -912,6 +921,10 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 
 		if _, ok := action.(discardMsg); !ok {
 			s.confirmDiscard = false
+		}
+
+		if _, ok := action.(submitMsg); !ok {
+			s.confirmThread = false
 		}
 
 		if action == nil {
@@ -1257,7 +1270,17 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case cancelDeleteMsg:
 		s.confirmDelete = false
 		return s, nil
+	case cancelThreadMsg:
+		s.confirmThread = false
+		return s, nil
 	case submitMsg:
+		// a second reply to a post in a thread starts a new one, so it asks first
+		if s.threadEnd() && len(s.replies) == 1 && !s.confirmThread {
+			s.confirmThread = true
+			return s, nil
+		}
+
+		s.confirmThread = false
 		cmd := s.submit()
 		if cmd != nil {
 			s.submitting = true

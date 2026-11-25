@@ -65,10 +65,15 @@ func (s *Service) replies(user *sdk.Authorization, post sdk.CommunityPostDescrip
 	return s.client.GetCommunityReplies(context.Background(), user, post, cursor)
 }
 
-func (s *Service) post(user *sdk.Authorization, text string, replyTo *sdk.CommunityPostDescriptor) (*sdk.CommunityPostDescriptor, error) {
+// post creates a post, or a reply when replyTo is not nil. continueThread sends the reply to the end of the thread.
+func (s *Service) post(user *sdk.Authorization, text string, replyTo *sdk.CommunityPostDescriptor, continueThread bool) (*sdk.CommunityPostDescriptor, error) {
 	postText, err := sdk.NewCommunityPostText(text)
 	if err != nil {
 		return nil, err
+	}
+
+	if continueThread {
+		return s.client.ContinueCommunityThread(context.Background(), user, postText, *replyTo)
 	}
 
 	return s.client.PostCommunity(context.Background(), user, postText, replyTo)
