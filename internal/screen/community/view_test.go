@@ -41,3 +41,20 @@ func TestFirstLineShowsMentions(t *testing.T) {
 		t.Errorf("FirstLine() = %q, want %q", got, want)
 	}
 }
+
+func TestFirstLineCutsLongMentions(t *testing.T) {
+	nickname, err := sdk.NewNickname("abcdefghijklmnopqrstuvwxyz")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	user := sdk.UserDetails{Nickname: nickname}
+	post := sdk.CommunityPost{Rich: &sdk.RichDetails{
+		Markdown: "hi ![](friendly://entity?id=0)",
+		Entities: map[sdk.RichEntityId]sdk.RichEntityDetails{sdk.NewRichEntityId(0): {Type: "mention", User: &user}},
+	}}
+
+	if got, want := FirstLine(post), "hi @abcdefghijklmnopqrst…"; got != want {
+		t.Errorf("FirstLine() = %q, want %q", got, want)
+	}
+}

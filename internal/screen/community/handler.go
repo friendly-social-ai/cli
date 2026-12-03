@@ -711,10 +711,10 @@ func (s Screen) draft() sdk.RichDetails {
 	return rich
 }
 
-// mentionToken returns the token that stands for a mention of user in the draft. Friends with the same nickname get
+// mentionToken returns the token that stands for a mention of user in the draft. Friends whose cut nicknames match get
 // numbered tokens.
 func (s *Screen) mentionToken(user sdk.UserDetails) string {
-	label := "@" + strings.NewReplacer("]", "", "\n", " ").Replace(user.Nickname.Value())
+	label := "@" + strings.NewReplacer("]", "", "\n", " ").Replace(mentionName(user))
 	token := "[" + label + "]"
 	for n := 2; ; n++ {
 		if known, ok := s.mentions[token]; !ok || known.Id == user.Id {

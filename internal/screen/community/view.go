@@ -49,6 +49,8 @@ const (
 	suggestionLimit = 6
 	// charLimit is the most characters a post may have.
 	charLimit = 10240
+	// mentionNameLimit is the most characters of a nickname a mention shows.
+	mentionNameLimit = 20
 )
 
 // items builds elements of the current mode. List mode shows posts. Post mode shows the opened post and its replies.
@@ -460,8 +462,18 @@ func postText(post sdk.CommunityPost) string {
 // richText returns the markdown of rich with mentions in bold.
 func richText(rich sdk.RichDetails) string {
 	return mentions(rich, func(user sdk.UserDetails) string {
-		return "**@" + markdownEscaper.Replace(user.Nickname.Value()) + "**"
+		return "**@" + markdownEscaper.Replace(mentionName(user)) + "**"
 	})
+}
+
+// mentionName returns the nickname a mention shows, cut to mentionNameLimit characters like the web.
+func mentionName(user sdk.UserDetails) string {
+	name := []rune(user.Nickname.Value())
+	if len(name) > mentionNameLimit {
+		return string(name[:mentionNameLimit]) + "…"
+	}
+
+	return string(name)
 }
 
 // mentions returns the markdown of rich with each mention written by format from the mentioned user. A reference to an
@@ -497,7 +509,7 @@ func FirstLine(post sdk.CommunityPost) string {
 		return "this post was deleted"
 	}
 
-	text := mentions(*post.Rich, func(user sdk.UserDetails) string { return "@" + user.Nickname.Value() })
+	text := mentions(*post.Rich, func(user sdk.UserDetails) string { return "@" + mentionName(user) })
 	text = strings.TrimSpace(imagePattern.ReplaceAllString(text, "[image]"))
 	if blocks := ui.DisplayMath(text); len(blocks) > 0 && blocks[0].Start == 0 {
 		return ui.PlainDisplayMath(blocks[0].TeX)
@@ -889,7 +901,7 @@ func (s Screen) mentionsView(found []sdk.UserDetails) string {
 	chosen := min(s.suggestion, len(found)-1)
 	lines := make([]string, len(found))
 	for i, friend := range found {
-		name := ansi.Truncate("@"+friend.Nickname.Value(), s.textWidth()-2, "…")
+		name := ansi.Truncate("@"+mentionName(friend), s.textWidth()-2, "…")
 		if i == chosen {
 			lines[i] = ui.AccentStyle.Render("› " + name)
 		} else {
