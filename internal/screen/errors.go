@@ -16,7 +16,10 @@ func ErrorText(err error) string {
 
 	var apiErr sdk.APIError
 	var netErr net.Error
+	var notAllowed sdk.RichEntityNotAllowedError
 	switch {
+	case errors.As(err, &notAllowed):
+		return "you can only mention friends"
 	case errors.As(err, &apiErr):
 		switch code := apiErr.Code; {
 		case code == http.StatusUnauthorized:
