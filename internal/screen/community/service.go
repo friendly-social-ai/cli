@@ -66,8 +66,8 @@ func (s *Service) replies(user *sdk.Authorization, post sdk.CommunityPostDescrip
 }
 
 // post creates a post, or a reply when replyTo is not nil. continueThread sends the reply to the end of the thread.
-func (s *Service) post(user *sdk.Authorization, text string, replyTo *sdk.CommunityPostDescriptor, continueThread bool) (*sdk.CommunityPost, error) {
-	rich, err := sdk.NewCommunityPostRich(text, nil)
+func (s *Service) post(user *sdk.Authorization, draft sdk.RichDetails, replyTo *sdk.CommunityPostDescriptor, continueThread bool) (*sdk.CommunityPost, error) {
+	rich, err := payload(draft)
 	if err != nil {
 		return nil, err
 	}
@@ -79,14 +79,34 @@ func (s *Service) post(user *sdk.Authorization, text string, replyTo *sdk.Commun
 	return s.client.PostCommunity(context.Background(), user, rich, replyTo)
 }
 
-func (s *Service) edit(user *sdk.Authorization, id sdk.CommunityPostId, text string) error {
-	rich, err := sdk.NewCommunityPostRich(text, nil)
+func (s *Service) edit(user *sdk.Authorization, id sdk.CommunityPostId, draft sdk.RichDetails) error {
+	rich, err := payload(draft)
 	if err != nil {
 		return err
 	}
 
 	_, err = s.client.EditCommunityPost(context.Background(), user, id, rich)
 	return err
+}
+
+// payload turns draft into rich text to send, mentioning users by id.
+func payload(draft sdk.RichDetails) (sdk.CommunityPostRich, error) {
+	entities := make(map[sdk.RichEntityId]sdk.RichEntityPayload, len(draft.Entities))
+	for id, entity := range draft.Entities {
+		entities[id] = sdk.NewRichMention(entity.User.Id)
+	}
+
+	return sdk.NewCommunityPostRich(draft.Markdown, entities)
+}
+
+// friends returns friends of the user, the ones a post can mention.
+func (s *Service) friends(user *sdk.Authorization) ([]sdk.UserDetails, error) {
+	network, err := s.client.GetNetworkDetails(context.Background(), user)
+	if err != nil {
+		return nil, err
+	}
+
+	return network.Friends, nil
 }
 
 func (s *Service) delete(user *sdk.Authorization, id sdk.CommunityPostId) error {

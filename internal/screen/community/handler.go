@@ -37,37 +37,38 @@ type OpenMsg struct {
 
 // Messages produced by key actions of the screen.
 type (
-	attachMsg        struct{}
-	pickMsg          struct{}
-	cancelPickMsg    struct{}
-	openLinkMsg      struct{ url string }
-	openImageMsg     struct{ url string }
-	attachDoneMsg    struct{}
-	cancelAttachMsg  struct{}
-	completePathMsg  struct{}
-	pasteImageMsg    struct{}
-	cancelDeleteMsg  struct{}
-	submitMsg        struct{}
-	cancelThreadMsg  struct{}
-	refreshMsg       struct{}
-	moreMsg          struct{}
-	backMsg          struct{}
-	rootMsg          struct{}
-	editMsg          struct{}
-	deleteMsg        struct{}
-	composeMsg       struct{}
-	closeMsg         struct{}
-	previewMsg       struct{}
-	menuMsg          struct{}
-	closeMenuMsg     struct{}
-	discardMsg       struct{}
-	cancelDiscardMsg struct{}
-	filterMsg        struct{}
-	filterDoneMsg    struct{}
-	clearFilterMsg   struct{}
-	authorMsg        struct{ owner sdk.UserDetails }
-	completeMsg      struct{}
-	hideEmojiMsg     struct{}
+	attachMsg          struct{}
+	pickMsg            struct{}
+	cancelPickMsg      struct{}
+	openLinkMsg        struct{ url string }
+	openImageMsg       struct{ url string }
+	attachDoneMsg      struct{}
+	cancelAttachMsg    struct{}
+	completePathMsg    struct{}
+	pasteImageMsg      struct{}
+	cancelDeleteMsg    struct{}
+	submitMsg          struct{}
+	cancelThreadMsg    struct{}
+	refreshMsg         struct{}
+	moreMsg            struct{}
+	backMsg            struct{}
+	rootMsg            struct{}
+	editMsg            struct{}
+	deleteMsg          struct{}
+	composeMsg         struct{}
+	closeMsg           struct{}
+	previewMsg         struct{}
+	menuMsg            struct{}
+	closeMenuMsg       struct{}
+	discardMsg         struct{}
+	cancelDiscardMsg   struct{}
+	filterMsg          struct{}
+	filterDoneMsg      struct{}
+	clearFilterMsg     struct{}
+	authorMsg          struct{ owner sdk.UserDetails }
+	completeMsg        struct{}
+	mentionMsg         struct{}
+	hideSuggestionsMsg struct{}
 	// chooseMsg moves the chosen shortcode suggestion by step
 	chooseMsg struct{ step int }
 	// replyJumpMsg selects the first post of the next or previous reply in direction
@@ -121,7 +122,8 @@ type (
 		// drawing is the half-block drawing of img when there are no terminal graphics, kept in rendered under key
 		drawing, key string
 	}
-	failedMsg struct{ err error }
+	failedMsg  struct{ err error }
+	friendsMsg struct{ friends []sdk.UserDetails }
 )
 
 // picture is an image or rendered display math of a post. img is nil when the download or render failed. A non-zero
@@ -183,7 +185,8 @@ type Screen struct {
 	confirmThread bool
 	// composeOffset is the list scroll before the composer took room from it, restored when it closes
 	composeOffset int
-	// suggestion is the chosen shortcode suggestion or path completion. hidden is the shortcode esc hid suggestions for.
+	// suggestion is the chosen shortcode, mention or path completion. hidden is the query, with its : or @, that esc hid
+	// suggestions for.
 	suggestion int
 	hidden     string
 	// images holds markdown of draft images by the number of their [image N] token, "" while uploading. nextImage
@@ -191,6 +194,9 @@ type Screen struct {
 	images    map[int]string
 	nextImage int
 	uploads   int
+	// mentions holds the friends of the draft mention tokens by token. friends are the ones the composer suggests.
+	mentions map[string]sdk.UserDetails
+	friends  []sdk.UserDetails
 	// submitting is true while the draft posts. The composer takes no keys while it posts or an upload runs.
 	submitting bool
 	// files are completions of the path typed into the attach prompt, and fileInfo describes the file it points to.
@@ -236,6 +242,7 @@ func New(service *Service, graphics *ui.Graphics, hideImages bool, indent int) S
 		pictures:   make(map[string]*picture),
 		rendered:   make(map[string]string),
 		images:     make(map[int]string),
+		mentions:   make(map[string]sdk.UserDetails),
 		attachDir:  "~/",
 	}
 
@@ -335,24 +342,24 @@ func (s Screen) loadReplies() tea.Cmd {
 }
 
 func (s Screen) submit() tea.Cmd {
-	text := s.draft()
+	rich := s.draft()
 
 	if s.mode == modeList {
 		return s.request("posting", func() (tea.Msg, error) {
-			posted, err := s.service.post(s.user, text, nil, false)
+			posted, err := s.service.post(s.user, rich, nil, false)
 			return doneMsg{posted: posted, err: err}, nil
 		})
 	}
 
 	if id := s.editing; id != nil {
 		return s.request("saving", func() (tea.Msg, error) {
-			return doneMsg{err: s.service.edit(s.user, *id, text)}, nil
+			return doneMsg{err: s.service.edit(s.user, *id, rich)}, nil
 		})
 	}
 
 	replyTo, continueThread := s.replyTo.Descriptor(), s.threadEnd() && len(s.replies) == 0
 	return s.request("replying", func() (tea.Msg, error) {
-		posted, err := s.service.post(s.user, text, &replyTo, continueThread)
+		posted, err := s.service.post(s.user, rich, &replyTo, continueThread)
 		return doneMsg{posted: posted, err: err}, nil
 	})
 }
@@ -677,9 +684,10 @@ func (s *Screen) removeToken(n int) {
 	}
 }
 
-// draft returns the text of the draft with image tokens replaced by their markdown. Tokens of uploads in flight stay.
-func (s Screen) draft() string {
-	return tokenPattern.ReplaceAllStringFunc(s.content.field.Value(), func(token string) string {
+// draft returns the draft as rich text. Image tokens turn into their markdown, except tokens of uploads in flight, and
+// mention tokens into references to their entities.
+func (s Screen) draft() sdk.RichDetails {
+	text := tokenPattern.ReplaceAllStringFunc(s.content.field.Value(), func(token string) string {
 		n, _ := strconv.Atoi(tokenPattern.FindStringSubmatch(token)[1])
 		if markdown := s.images[n]; markdown != "" {
 			return markdown
@@ -687,15 +695,48 @@ func (s Screen) draft() string {
 
 		return token
 	})
+
+	rich := sdk.RichDetails{Entities: make(map[sdk.RichEntityId]sdk.RichEntityDetails)}
+	rich.Markdown = mentionTokenPattern.ReplaceAllStringFunc(text, func(token string) string {
+		user, ok := s.mentions[token]
+		if !ok {
+			return token
+		}
+
+		id := sdk.NewRichEntityId(int64(len(rich.Entities)))
+		rich.Entities[id] = sdk.RichEntityDetails{Type: "mention", User: &user}
+		return id.Markdown()
+	})
+
+	return rich
 }
 
-// setDraft fills the text field with text, showing its images as tokens.
-func (s *Screen) setDraft(text string) {
+// mentionToken returns the token that stands for a mention of user in the draft. Friends with the same nickname get
+// numbered tokens.
+func (s *Screen) mentionToken(user sdk.UserDetails) string {
+	label := "@" + strings.NewReplacer("]", "", "\n", " ").Replace(user.Nickname.Value())
+	token := "[" + label + "]"
+	for n := 2; ; n++ {
+		if known, ok := s.mentions[token]; !ok || known.Id == user.Id {
+			break
+		}
+
+		token = fmt.Sprintf("[%s %d]", label, n)
+	}
+
+	s.mentions[token] = user
+	return token
+}
+
+// setDraft fills the text field with rich, showing its mentions and images as tokens.
+func (s *Screen) setDraft(rich sdk.RichDetails) {
 	if s.uploads == 0 {
 		clear(s.images)
 		s.nextImage = 0
 	}
 
+	clear(s.mentions)
+	text := mentions(rich, s.mentionToken)
 	s.content.field.SetValue(imagePattern.ReplaceAllStringFunc(text, func(markdown string) string {
 		s.nextImage++
 		s.images[s.nextImage] = markdown
@@ -852,7 +893,7 @@ func (s *Screen) leave() tea.Cmd {
 
 // scrollPreview moves the preview by msg, a move, scroll, jump or wheel turn. It reports whether msg was one of them.
 func (s *Screen) scrollPreview(msg tea.Msg) bool {
-	last := max(lipgloss.Height(s.body(s.draft()))-s.previewRows(), 0)
+	last := max(lipgloss.Height(s.body(richText(s.draft())))-s.previewRows(), 0)
 	var direction ui.Direction
 	step := 1
 	switch msg := msg.(type) {
@@ -876,11 +917,30 @@ func (s *Screen) scrollPreview(msg tea.Msg) bool {
 	return true
 }
 
-// openComposer shows the composer, and typing goes to its text field in insert mode.
-func (s *Screen) openComposer() {
+// openComposer shows the composer, and typing goes to its text field in insert mode. It loads friends to mention.
+func (s *Screen) openComposer() tea.Cmd {
 	s.composing = true
 	s.content.field.StartInsert()
 	_, s.composeOffset = s.content.list.Position()
+	return s.loadFriends()
+}
+
+// loadFriends loads the friends the composer suggests to mention. On failure it only logs the error.
+func (s Screen) loadFriends() tea.Cmd {
+	if s.user == nil {
+		return nil
+	}
+
+	user := s.user
+	return func() tea.Msg {
+		friends, err := s.service.friends(user)
+		if err != nil {
+			slog.Error("failed to load friends", "err", err)
+			return nil
+		}
+
+		return router.TargetMsg{Type: screen.TypeCommunity, Inner: friendsMsg{friends: friends}}
+	}
 }
 
 // closeComposer hides the composer. Its draft stays for the next one, except for an edit.
@@ -1082,8 +1142,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			s.replyTo, _ = s.cursorPost()
 		}
 
-		s.openComposer()
-		return s, nil
+		return s, s.openComposer()
 	case copyMsg:
 		return s, tea.Batch(tea.SetClipboard(msg.text), s.content.status.Notice("copied "+msg.what))
 	case authorMsg:
@@ -1093,9 +1152,8 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case editMsg:
 		post, _ := s.cursorPost()
 		s.editing = &post.Id
-		s.setDraft(postText(post))
-		s.openComposer()
-		return s, nil
+		s.setDraft(*post.Rich)
+		return s, s.openComposer()
 	case closeMsg:
 		s.closeComposer()
 		return s, nil
@@ -1132,6 +1190,17 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.content.field.Replace(cursor-len(s.shortcodeQuery()), cursor, found[min(s.suggestion, len(found)-1)].Name+":") //nolint:errcheck
 		s.suggestion = 0
 		return s, nil
+	case mentionMsg:
+		found := s.mentionSuggestions()
+		query, _ := s.mentionQuery()
+		// the token replaces the typed @ and name, and the space after it ends the mention
+		cursor := s.content.field.Cursor()
+		s.content.field.Replace(cursor-len(query)-1, cursor, s.mentionToken(found[min(s.suggestion, len(found)-1)])+" ") //nolint:errcheck
+		s.suggestion = 0
+		return s, nil
+	case friendsMsg:
+		s.friends = msg.friends
+		return s, nil
 	case chooseMsg:
 		if s.attaching {
 			n := len(s.files)
@@ -1140,11 +1209,11 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			return s, nil
 		}
 
-		n := len(s.suggestions())
+		n := len(s.suggestions()) + len(s.mentionSuggestions())
 		s.suggestion = (s.suggestion + msg.step + n) % n
 		return s, nil
-	case hideEmojiMsg:
-		s.hidden = s.shortcodeQuery()
+	case hideSuggestionsMsg:
+		s.hidden = s.typedQuery()
 		return s, nil
 	case discardMsg:
 		if s.confirmDiscard {
@@ -1161,7 +1230,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case previewMsg:
 		s.previewing, s.previewOffset = !s.previewing, 0
 		if s.previewing {
-			return s, s.loadImages(s.draft())
+			return s, s.loadImages(richText(s.draft()))
 		}
 
 		return s, nil
@@ -1421,10 +1490,10 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			return s, cmd
 		}
 
-		// typing a different shortcode chooses its first suggestion again
-		typed := s.shortcodeQuery()
+		// typing a different shortcode or mention chooses its first suggestion again
+		typed := s.typedQuery()
 		_, cmd := s.content.field.Update(msg)
-		if s.shortcodeQuery() != typed {
+		if s.typedQuery() != typed {
 			s.suggestion = 0
 		}
 

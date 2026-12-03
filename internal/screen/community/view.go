@@ -35,6 +35,11 @@ var (
 	entityPattern = regexp.MustCompile(`!\[[^\]]*\]\(` + regexp.QuoteMeta(sdk.RichEntityURLPrefix) + `(\d+)\)`)
 	// markdownEscaper escapes the characters that markdown can read as marks.
 	markdownEscaper = strings.NewReplacer(markdownEscapes()...)
+	// mentionQueryPattern matches a mention being typed at the end of text and captures the start of the nickname. The @
+	// starts a word, so e-mail addresses don't count.
+	mentionQueryPattern = regexp.MustCompile(`(?:^|\s)@([^\s@\[\]]*)$`)
+	// mentionTokenPattern matches the [@nickname] token that stands for a mention in the draft.
+	mentionTokenPattern = regexp.MustCompile(`\[@[^\]\n]+\]`)
 	// tokenPattern matches the [image N] token that stands for an image in the draft and captures its number.
 	tokenPattern = regexp.MustCompile(`\[image (\d+)\]`)
 )
@@ -151,16 +156,23 @@ func (s Screen) actions() []ui.Action {
 		}
 
 		var actions []ui.Action
+		var insert ui.Action
 		if found := s.suggestions(); len(found) > 0 {
 			name := ":" + found[min(s.suggestion, len(found)-1)].Name + ":"
-			actions = append(actions,
-				ui.Action{Key: keys.Bind("insert "+name, keys.Common.Complete, keys.Common.Confirm), Msg: completeMsg{}},
+			insert = ui.Action{Key: keys.Bind("insert "+name, keys.Common.Complete, keys.Common.Confirm), Msg: completeMsg{}}
+		} else if found := s.mentionSuggestions(); len(found) > 0 {
+			name := "@" + found[min(s.suggestion, len(found)-1)].Nickname.Value()
+			insert = ui.Action{Key: keys.Bind("mention "+name, keys.Common.Complete, keys.Common.Confirm), Msg: mentionMsg{}}
+		}
+
+		if insert.Msg != nil {
+			return append(actions,
+				insert,
 				ui.Action{Key: keys.Bind("next", keys.Common.NextSuggestion), Msg: chooseMsg{step: 1}},
 				ui.Action{Key: keys.Bind("previous", keys.Common.PreviousSuggestion), Msg: chooseMsg{step: -1}},
-				ui.Action{Key: keys.Bind("hide", keys.Common.Cancel), Msg: hideEmojiMsg{}},
+				ui.Action{Key: keys.Bind("hide", keys.Common.Cancel), Msg: hideSuggestionsMsg{}},
 				post,
 				ui.Action{Key: keys.Bind("menu", keys.Community.Menu), Msg: menuMsg{}})
-			return actions
 		}
 
 		if s.content.field.Value() != "" {
@@ -442,12 +454,19 @@ func postText(post sdk.CommunityPost) string {
 		return ""
 	}
 
-	return mentions(*post.Rich, func(nickname string) string { return "**@" + markdownEscaper.Replace(nickname) + "**" })
+	return richText(*post.Rich)
 }
 
-// mentions returns the markdown of rich with each mention written by format from the nickname. A reference to an
+// richText returns the markdown of rich with mentions in bold.
+func richText(rich sdk.RichDetails) string {
+	return mentions(rich, func(user sdk.UserDetails) string {
+		return "**@" + markdownEscaper.Replace(user.Nickname.Value()) + "**"
+	})
+}
+
+// mentions returns the markdown of rich with each mention written by format from the mentioned user. A reference to an
 // unknown entity shows nothing, as on the web.
-func mentions(rich sdk.RichDetails, format func(nickname string) string) string {
+func mentions(rich sdk.RichDetails, format func(user sdk.UserDetails) string) string {
 	return entityPattern.ReplaceAllStringFunc(rich.Markdown, func(ref string) string {
 		id, _ := strconv.ParseInt(entityPattern.FindStringSubmatch(ref)[1], 10, 64)
 		entity, ok := rich.Entities[sdk.NewRichEntityId(id)]
@@ -455,7 +474,7 @@ func mentions(rich sdk.RichDetails, format func(nickname string) string) string 
 			return ""
 		}
 
-		return format(entity.User.Nickname.Value())
+		return format(*entity.User)
 	})
 }
 
@@ -478,7 +497,7 @@ func FirstLine(post sdk.CommunityPost) string {
 		return "this post was deleted"
 	}
 
-	text := mentions(*post.Rich, func(nickname string) string { return "@" + nickname })
+	text := mentions(*post.Rich, func(user sdk.UserDetails) string { return "@" + user.Nickname.Value() })
 	text = strings.TrimSpace(imagePattern.ReplaceAllString(text, "[image]"))
 	if blocks := ui.DisplayMath(text); len(blocks) > 0 && blocks[0].Start == 0 {
 		return ui.PlainDisplayMath(blocks[0].TeX)
@@ -690,9 +709,9 @@ func (s Screen) composer() string {
 	}
 
 	// the length shows past 4000 characters, as on the web
-	text := s.draft()
+	rich := s.draft()
 	count := ""
-	if n := utf8.RuneCountInString(text); n > 4000 {
+	if n := utf8.RuneCountInString(rich.Markdown); n > 4000 {
 		count = fmt.Sprintf("%d / %d", n, charLimit)
 	}
 
@@ -712,7 +731,7 @@ func (s Screen) composer() string {
 			title += " · " + count
 		}
 
-		parts = []string{ui.MutedStyle.Render(title), s.preview(text)}
+		parts = []string{ui.MutedStyle.Render(title), s.preview(richText(rich))}
 	}
 
 	switch {
@@ -737,6 +756,10 @@ func (s Screen) composer() string {
 		parts = append(parts, s.suggestionsView(found))
 	}
 
+	if found := s.mentionSuggestions(); len(found) > 0 {
+		parts = append(parts, s.mentionsView(found))
+	}
+
 	return strings.Join(parts, "\n")
 }
 
@@ -752,18 +775,74 @@ func (s Screen) shortcodeQuery() string {
 	return match[1]
 }
 
-// suggestions returns shortcodes for the one being typed in insert mode, unless esc hid them.
+// suggesting reports whether the composer suggests shortcodes and mentions, which it does while typing in insert mode.
+func (s Screen) suggesting() bool {
+	return s.composing && !s.previewing && !s.menu && !s.confirmDiscard && !s.confirmThread && !s.attaching && s.content.field.Inserting()
+}
+
+// suggestions returns shortcodes for the one being typed, unless esc hid them.
 func (s Screen) suggestions() []ui.Shortcode {
-	if !s.composing || s.previewing || s.menu || s.confirmDiscard || s.confirmThread || s.attaching || !s.content.field.Inserting() {
+	if !s.suggesting() {
 		return nil
 	}
 
 	query := s.shortcodeQuery()
-	if query == "" || query == s.hidden {
+	if query == "" || ":"+query == s.hidden {
 		return nil
 	}
 
 	return ui.SuggestShortcodes(query, suggestionLimit)
+}
+
+// mentionQuery returns the start of the nickname typed after @ before the cursor, and whether there is a mention being
+// typed. A bare @ starts one with an empty query.
+func (s Screen) mentionQuery() (string, bool) {
+	text, cursor := s.content.field.Value(), s.content.field.Cursor()
+	match := mentionQueryPattern.FindStringSubmatch(text[strings.LastIndexByte(text[:cursor], '\n')+1 : cursor])
+	if match == nil {
+		return "", false
+	}
+
+	return match[1], true
+}
+
+// mentionSuggestions returns up to suggestionLimit friends whose nicknames contain the mention being typed, ignoring
+// case, unless esc hid them.
+func (s Screen) mentionSuggestions() []sdk.UserDetails {
+	if !s.suggesting() {
+		return nil
+	}
+
+	query, ok := s.mentionQuery()
+	if !ok || "@"+query == s.hidden {
+		return nil
+	}
+
+	var found []sdk.UserDetails
+	for _, friend := range s.friends {
+		if len(found) == suggestionLimit {
+			break
+		}
+
+		if strings.Contains(strings.ToLower(friend.Nickname.Value()), strings.ToLower(query)) {
+			found = append(found, friend)
+		}
+	}
+
+	return found
+}
+
+// typedQuery returns the shortcode or mention being typed with its : or @, or "" when there is none.
+func (s Screen) typedQuery() string {
+	if query := s.shortcodeQuery(); query != "" {
+		return ":" + query
+	}
+
+	if query, ok := s.mentionQuery(); ok {
+		return "@" + query
+	}
+
+	return ""
 }
 
 // filesView lists path completions with the chosen one marked, up to suggestionLimit around it.
@@ -799,6 +878,22 @@ func (s Screen) suggestionsView(found []ui.Shortcode) string {
 			lines[i] = ui.AccentStyle.Render("› "+name) + " " + shortcode.Emoji
 		} else {
 			lines[i] = ui.MutedStyle.Render("  "+name) + " " + shortcode.Emoji
+		}
+	}
+
+	return strings.Join(lines, "\n")
+}
+
+// mentionsView lists found friends with the chosen one marked.
+func (s Screen) mentionsView(found []sdk.UserDetails) string {
+	chosen := min(s.suggestion, len(found)-1)
+	lines := make([]string, len(found))
+	for i, friend := range found {
+		name := ansi.Truncate("@"+friend.Nickname.Value(), s.textWidth()-2, "…")
+		if i == chosen {
+			lines[i] = ui.AccentStyle.Render("› " + name)
+		} else {
+			lines[i] = ui.MutedStyle.Render("  " + name)
 		}
 	}
 
