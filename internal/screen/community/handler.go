@@ -94,7 +94,7 @@ type (
 	}
 	// doneMsg reports a finished post, reply or edit. posted is the new post, if any. On err the draft stays to try again.
 	doneMsg struct {
-		posted *sdk.CommunityPostDescriptor
+		posted *sdk.CommunityPost
 		err    error
 	}
 	// openedMsg reports that an image was opened in the image viewer.
@@ -464,7 +464,7 @@ func (s *Screen) selectPending() {
 // when upstream is nil, arrive with the details. It returns the sequence that frees pictures of the previous post,
 // for tea.Raw.
 func (s *Screen) open(post sdk.CommunityPost, upstream []sdk.CommunityPost) string {
-	freed := s.dropPictures(post.Text)
+	freed := s.dropPictures(postText(post))
 	s.mode = modePost
 	s.closeComposer()
 	s.picking, s.confirmDelete = false, false
@@ -486,11 +486,7 @@ func (s *Screen) clearNewUnread(id sdk.CommunityPostId) {
 }
 
 func (s Screen) loadPictures(post sdk.CommunityPost) tea.Cmd {
-	if post.Deleted() {
-		return nil
-	}
-
-	return s.loadImages(post.Text.Value())
+	return s.loadImages(postText(post))
 }
 
 // loadImages downloads images of text and renders its display math, skipping the ones loaded already. Math needs
@@ -566,12 +562,10 @@ func (s Screen) place(p *picture) string {
 }
 
 // dropPictures forgets pictures not used by text. It returns the sequence that frees their uploads, for tea.Raw.
-func (s Screen) dropPictures(text *sdk.CommunityPostText) string {
+func (s Screen) dropPictures(text string) string {
 	keep := make(map[string]bool)
-	if text != nil {
-		for _, m := range media(text.Value()) {
-			keep[m.key] = true
-		}
+	for _, m := range media(text) {
+		keep[m.key] = true
 	}
 
 	var freed strings.Builder
@@ -825,7 +819,7 @@ func (s Screen) replyJump(direction ui.Direction) int {
 func (s *Screen) restore() tea.Cmd {
 	view := s.stack[len(s.stack)-1]
 	s.stack = s.stack[:len(s.stack)-1]
-	freed := s.dropPictures(view.details.Post.Text)
+	freed := s.dropPictures(postText(view.details.Post))
 	s.closeComposer()
 	s.picking, s.confirmDelete = false, false
 	s.details, s.replies, s.repliesNext = view.details, view.replies, view.repliesNext
@@ -845,7 +839,7 @@ func (s *Screen) leave() tea.Cmd {
 	s.mode = modeList
 	s.picking = false
 	s.details = nil
-	freed := s.dropPictures(nil)
+	freed := s.dropPictures("")
 	s.closeComposer()
 	s.content.field.SetValue("")
 	s.content.status.Set("")
@@ -945,7 +939,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 
 		return s, raw(placed.String())
 	case auth.LogoutMsg:
-		freed := s.dropPictures(nil)
+		freed := s.dropPictures("")
 		s.user = nil
 		s.mode = modeList
 		s.stack = nil
@@ -1099,7 +1093,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case editMsg:
 		post, _ := s.cursorPost()
 		s.editing = &post.Id
-		s.setDraft(post.Text.Value())
+		s.setDraft(postText(post))
 		s.openComposer()
 		return s, nil
 	case closeMsg:

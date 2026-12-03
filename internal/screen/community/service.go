@@ -66,26 +66,27 @@ func (s *Service) replies(user *sdk.Authorization, post sdk.CommunityPostDescrip
 }
 
 // post creates a post, or a reply when replyTo is not nil. continueThread sends the reply to the end of the thread.
-func (s *Service) post(user *sdk.Authorization, text string, replyTo *sdk.CommunityPostDescriptor, continueThread bool) (*sdk.CommunityPostDescriptor, error) {
-	postText, err := sdk.NewCommunityPostText(text)
+func (s *Service) post(user *sdk.Authorization, text string, replyTo *sdk.CommunityPostDescriptor, continueThread bool) (*sdk.CommunityPost, error) {
+	rich, err := sdk.NewCommunityPostRich(text, nil)
 	if err != nil {
 		return nil, err
 	}
 
 	if continueThread {
-		return s.client.ContinueCommunityThread(context.Background(), user, postText, *replyTo)
+		return s.client.ContinueCommunityThread(context.Background(), user, rich, *replyTo)
 	}
 
-	return s.client.PostCommunity(context.Background(), user, postText, replyTo)
+	return s.client.PostCommunity(context.Background(), user, rich, replyTo)
 }
 
 func (s *Service) edit(user *sdk.Authorization, id sdk.CommunityPostId, text string) error {
-	postText, err := sdk.NewCommunityPostText(text)
+	rich, err := sdk.NewCommunityPostRich(text, nil)
 	if err != nil {
 		return err
 	}
 
-	return s.client.EditCommunityPost(context.Background(), user, id, postText)
+	_, err = s.client.EditCommunityPost(context.Background(), user, id, rich)
+	return err
 }
 
 func (s *Service) delete(user *sdk.Authorization, id sdk.CommunityPostId) error {

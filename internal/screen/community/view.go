@@ -47,7 +47,7 @@ const (
 func (s Screen) items() []ui.Component {
 	var items []ui.Component
 	if s.picking {
-		for _, l := range links(s.details.Post.Text.Value()) {
+		for _, l := range links(postText(s.details.Post)) {
 			title := ui.BoldStyle.Render(ansi.Truncate(l.label, s.textWidth(), "…"))
 			if l.label != l.url {
 				title += "\n" + ui.MutedStyle.Render(ansi.Truncate(l.url, s.textWidth(), "…"))
@@ -107,7 +107,7 @@ func (s Screen) actions() []ui.Action {
 	}
 
 	if s.picking {
-		l := links(s.details.Post.Text.Value())[s.content.list.Cursor()]
+		l := links(postText(s.details.Post))[s.content.list.Cursor()]
 		return []ui.Action{
 			{Key: keys.Bind("open", keys.Navigation.Open)},
 			{Key: keys.Bind("copy link", keys.Community.Copy), Msg: copyMsg{text: l.url, what: "link"}},
@@ -184,7 +184,7 @@ func (s Screen) actions() []ui.Action {
 		}
 
 		// with the cursor on the opened post, a single link opens right away and several open a picker
-		switch found := links(s.details.Post.Text.Value()); len(found) {
+		switch found := links(postText(s.details.Post)); len(found) {
 		case 0:
 		case 1:
 			desc := "open link"
@@ -208,7 +208,7 @@ func (s Screen) actions() []ui.Action {
 	}
 
 	if post, ok := s.cursorPost(); ok && !post.Deleted() {
-		actions = append(actions, ui.Action{Key: keys.Bind("copy", keys.Community.Copy), Msg: copyMsg{text: post.Text.Value(), what: "post"}})
+		actions = append(actions, ui.Action{Key: keys.Bind("copy", keys.Community.Copy), Msg: copyMsg{text: postText(post), what: "post"}})
 		if post.Owner != nil && !s.owns(post) {
 			actions = append(actions, ui.Action{Key: keys.Bind("author", keys.Community.Author), Msg: authorMsg{owner: *post.Owner}})
 		}
@@ -432,6 +432,15 @@ func metaParts(post sdk.CommunityPost) (string, string) {
 	return post.Owner.Nickname.Value(), strings.Join(parts, " · ")
 }
 
+// postText returns the markdown of post, "" when it was deleted.
+func postText(post sdk.CommunityPost) string {
+	if post.Rich == nil {
+		return ""
+	}
+
+	return post.Rich.Markdown
+}
+
 // FirstLine returns the first line of post text for previews. It shows images as [image], removes markdown marks,
 // shows math as Unicode and turns shortcodes into emoji. A post that starts with display math shows that math on one
 // line.
@@ -440,7 +449,7 @@ func FirstLine(post sdk.CommunityPost) string {
 		return "this post was deleted"
 	}
 
-	text := strings.TrimSpace(imagePattern.ReplaceAllString(post.Text.Value(), "[image]"))
+	text := strings.TrimSpace(imagePattern.ReplaceAllString(postText(post), "[image]"))
 	if blocks := ui.DisplayMath(text); len(blocks) > 0 && blocks[0].Start == 0 {
 		return ui.PlainDisplayMath(blocks[0].TeX)
 	}
@@ -528,7 +537,7 @@ func (s Screen) opened() string {
 	post := s.details.Post
 	body := ui.MutedStyle.Render("this post was deleted")
 	if !post.Deleted() {
-		body = s.body(post.Text.Value())
+		body = s.body(postText(post))
 	}
 
 	return ansi.Truncate(styledMeta(post), s.textWidth(), "…") + "\n" + body

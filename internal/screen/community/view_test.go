@@ -18,11 +18,7 @@ func TestFirstLineShowsLeadingDisplayMath(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			text, err := sdk.NewCommunityPostText(tt.text)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := FirstLine(sdk.CommunityPost{Text: &text}); got != tt.want {
+			if got := FirstLine(sdk.CommunityPost{Rich: &sdk.RichDetails{Markdown: tt.text}}); got != tt.want {
 				t.Errorf("FirstLine(%q) = %q, want %q", tt.text, got, tt.want)
 			}
 		})
