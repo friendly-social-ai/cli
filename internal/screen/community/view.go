@@ -708,10 +708,10 @@ func (s Screen) composer() string {
 		title, placeholder = "reply to "+author, "Write a reply"
 	}
 
-	// the length shows past 4000 characters, as on the web
+	// the length shows past 999 characters, as on the web
 	rich := s.draft()
 	count := ""
-	if n := utf8.RuneCountInString(rich.Markdown); n > 4000 {
+	if n := utf8.RuneCountInString(rich.Markdown); n > 999 {
 		count = fmt.Sprintf("%d / %d", n, charLimit)
 	}
 
