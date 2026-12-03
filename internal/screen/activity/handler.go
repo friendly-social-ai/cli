@@ -394,10 +394,8 @@ func (s Screen) items() []ui.Component {
 			title = "Reply from " + ui.BoldStyle.Render(activity.Post.Owner.Nickname.Value())
 		case activity.Type == "mention" && activity.Post != nil && activity.Post.Owner != nil:
 			title = "Mention from " + ui.BoldStyle.Render(activity.Post.Owner.Nickname.Value())
-		case activity.Type == "indirect_replies" && activity.Post != nil && activity.Post.Deleted():
-			title = "New replies under post"
-		case activity.Type == "indirect_replies" && activity.Post != nil && activity.Post.Owner != nil:
-			title = "New replies under post from " + ui.BoldStyle.Render(activity.Post.Owner.Nickname.Value())
+		case activity.Type == "indirect_replies" && activity.Post != nil:
+			title = "New replies"
 		default:
 			items[i] = ui.NewLabel(ui.MutedStyle.Render("unsupported activity"))
 			continue
