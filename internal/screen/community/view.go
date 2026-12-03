@@ -31,6 +31,10 @@ var (
 	// shortcodeQueryPattern matches a shortcode being typed at the end of text and captures its name. The colon starts
 	// a word, so times like 10:30 and links don't count.
 	shortcodeQueryPattern = regexp.MustCompile(`(?:^|\s):([A-Za-z0-9_+-]{2,})$`)
+	// entityPattern matches the markdown image that refers to an entity of rich text and captures its id.
+	entityPattern = regexp.MustCompile(`!\[[^\]]*\]\(` + regexp.QuoteMeta(sdk.RichEntityURLPrefix) + `(\d+)\)`)
+	// markdownEscaper escapes the characters that markdown can read as marks.
+	markdownEscaper = strings.NewReplacer(markdownEscapes()...)
 	// tokenPattern matches the [image N] token that stands for an image in the draft and captures its number.
 	tokenPattern = regexp.MustCompile(`\[image (\d+)\]`)
 )
@@ -432,13 +436,38 @@ func metaParts(post sdk.CommunityPost) (string, string) {
 	return post.Owner.Nickname.Value(), strings.Join(parts, " · ")
 }
 
-// postText returns the markdown of post, "" when it was deleted.
+// postText returns the markdown of post with mentions in bold, "" when it was deleted.
 func postText(post sdk.CommunityPost) string {
 	if post.Rich == nil {
 		return ""
 	}
 
-	return post.Rich.Markdown
+	return mentions(*post.Rich, func(nickname string) string { return "**@" + markdownEscaper.Replace(nickname) + "**" })
+}
+
+// mentions returns the markdown of rich with each mention written by format from the nickname. A reference to an
+// unknown entity shows nothing, as on the web.
+func mentions(rich sdk.RichDetails, format func(nickname string) string) string {
+	return entityPattern.ReplaceAllStringFunc(rich.Markdown, func(ref string) string {
+		id, _ := strconv.ParseInt(entityPattern.FindStringSubmatch(ref)[1], 10, 64)
+		entity, ok := rich.Entities[sdk.NewRichEntityId(id)]
+		if !ok || entity.Type != "mention" || entity.User == nil {
+			return ""
+		}
+
+		return format(entity.User.Nickname.Value())
+	})
+}
+
+// markdownEscapes returns pairs for strings.NewReplacer that put a backslash before each ASCII punctuation character,
+// all of which markdown lets a backslash escape.
+func markdownEscapes() []string {
+	var pairs []string
+	for _, r := range "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~" {
+		pairs = append(pairs, string(r), `\`+string(r))
+	}
+
+	return pairs
 }
 
 // FirstLine returns the first line of post text for previews. It shows images as [image], removes markdown marks,
@@ -449,7 +478,8 @@ func FirstLine(post sdk.CommunityPost) string {
 		return "this post was deleted"
 	}
 
-	text := strings.TrimSpace(imagePattern.ReplaceAllString(postText(post), "[image]"))
+	text := mentions(*post.Rich, func(nickname string) string { return "@" + nickname })
+	text = strings.TrimSpace(imagePattern.ReplaceAllString(text, "[image]"))
 	if blocks := ui.DisplayMath(text); len(blocks) > 0 && blocks[0].Start == 0 {
 		return ui.PlainDisplayMath(blocks[0].TeX)
 	}

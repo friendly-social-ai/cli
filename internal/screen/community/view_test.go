@@ -24,3 +24,20 @@ func TestFirstLineShowsLeadingDisplayMath(t *testing.T) {
 		})
 	}
 }
+
+func TestFirstLineShowsMentions(t *testing.T) {
+	nickname, err := sdk.NewNickname("bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bob := sdk.UserDetails{Nickname: nickname}
+	post := sdk.CommunityPost{Rich: &sdk.RichDetails{
+		Markdown: "hi ![](friendly://entity?id=0) and ![](friendly://entity?id=1)!",
+		Entities: map[sdk.RichEntityId]sdk.RichEntityDetails{sdk.NewRichEntityId(0): {Type: "mention", User: &bob}},
+	}}
+
+	if got, want := FirstLine(post), "hi @bob and !"; got != want {
+		t.Errorf("FirstLine() = %q, want %q", got, want)
+	}
+}
