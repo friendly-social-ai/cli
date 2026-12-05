@@ -393,7 +393,12 @@ func (s Screen) items() []ui.Component {
 		case activity.Type == "new_reply" && activity.Post != nil && activity.Post.Owner != nil:
 			title = "Reply from " + ui.BoldStyle.Render(activity.Post.Owner.Nickname.Value())
 		case activity.Type == "mention" && activity.Post != nil && activity.Post.Owner != nil:
-			title = "Mention from " + ui.BoldStyle.Render(activity.Post.Owner.Nickname.Value())
+			title = "Mention from "
+			if activity.Post.Private {
+				title = "Private mention from "
+			}
+
+			title += ui.BoldStyle.Render(activity.Post.Owner.Nickname.Value())
 		case activity.Type == "indirect_replies" && activity.Post != nil:
 			title = "New replies"
 		default:

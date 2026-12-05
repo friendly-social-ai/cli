@@ -434,6 +434,10 @@ func metaParts(post sdk.CommunityPost) (string, string) {
 	}
 
 	parts := []string{Ago(post.Instant)}
+	if post.Private {
+		parts = append(parts, "private")
+	}
+
 	if post.Edited {
 		parts = append(parts, "edited")
 	}
