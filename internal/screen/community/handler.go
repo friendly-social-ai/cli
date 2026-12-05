@@ -68,6 +68,7 @@ type (
 	authorMsg          struct{ owner sdk.UserDetails }
 	completeMsg        struct{}
 	mentionMsg         struct{}
+	privateMsg         struct{}
 	hideSuggestionsMsg struct{}
 	// chooseMsg moves the chosen shortcode suggestion by step
 	chooseMsg struct{ step int }
@@ -197,6 +198,9 @@ type Screen struct {
 	// mentions holds the friends of the draft mention tokens by token. friends are the ones the composer suggests.
 	mentions map[string]sdk.UserDetails
 	friends  []sdk.UserDetails
+	// private makes a new post visible only to its owner and the users it mentions. It stays with the draft, and counts
+	// only while the draft mentions someone.
+	private bool
 	// submitting is true while the draft posts. The composer takes no keys while it posts or an upload runs.
 	submitting bool
 	// files are completions of the path typed into the attach prompt, and fileInfo describes the file it points to.
@@ -345,7 +349,13 @@ func (s Screen) submit() tea.Cmd {
 	rich := s.draft()
 
 	if s.mode == modeList {
+		private := s.privatePost()
 		return s.request("posting", func() (tea.Msg, error) {
+			if private {
+				posted, err := s.service.postPrivate(s.user, rich)
+				return doneMsg{posted: posted, err: err}, nil
+			}
+
 			posted, err := s.service.post(s.user, rich, nil, false)
 			return doneMsg{posted: posted, err: err}, nil
 		})
@@ -1201,6 +1211,9 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case friendsMsg:
 		s.friends = msg.friends
 		return s, nil
+	case privateMsg:
+		s.private = !s.private
+		return s, nil
 	case chooseMsg:
 		if s.attaching {
 			n := len(s.files)
@@ -1217,7 +1230,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		return s, nil
 	case discardMsg:
 		if s.confirmDiscard {
-			s.confirmDiscard = false
+			s.confirmDiscard, s.private = false, false
 			s.content.field.SetValue("")
 			return s, nil
 		}
@@ -1424,6 +1437,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		}
 
 		s.content.field.SetValue("")
+		s.private = false
 		s.closeComposer()
 		// a new post or reply gets selected once it loads
 		if msg.posted != nil {

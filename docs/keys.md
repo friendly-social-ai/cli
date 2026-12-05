@@ -73,6 +73,7 @@ screen, or a screen key that a navigation key would take first. Nothing from the
 | | `preview` | `p` |
 | | `attach` | `a` |
 | | `paste_image` | `v` |
+| | `private` | `P` |
 | | `discard` | `x` |
 | `activity` | `next_unread` | `n` |
 | | `read_all` | `m` |

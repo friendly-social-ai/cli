@@ -47,6 +47,7 @@ post                = "alt+enter"
 preview             = "p"
 attach              = "a"
 paste_image         = "v"
+private             = "P"
 discard             = "x"
 
 # Activity lists replies to your posts.

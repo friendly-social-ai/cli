@@ -309,7 +309,7 @@ func (s Screen) Keys() []key.Binding {
 	return ui.Keys(s.actions())
 }
 
-// menuActions builds keys of the composer menu. Preview and discard need a draft.
+// menuActions builds keys of the composer menu. Preview and discard need a draft, and private needs a mention.
 func (s Screen) menuActions() []ui.Action {
 	var actions []ui.Action
 	if s.content.field.Value() != "" {
@@ -319,6 +319,16 @@ func (s Screen) menuActions() []ui.Action {
 	actions = append(actions,
 		ui.Action{Key: keys.Bind("attach image", keys.Community.Attach), Msg: attachMsg{}},
 		ui.Action{Key: keys.Bind("paste image", keys.Community.PasteImage), Msg: pasteImageMsg{}})
+	// as on the web, only a new post that mentions someone can be private
+	if s.mode == modeList && len(s.draft().Entities) > 0 {
+		desc := "make private"
+		if s.private {
+			desc = "make public"
+		}
+
+		actions = append(actions, ui.Action{Key: keys.Bind(desc, keys.Community.Private), Msg: privateMsg{}})
+	}
+
 	if s.content.field.Value() != "" {
 		actions = append(actions, ui.Action{Key: keys.Bind("discard draft", keys.Community.Discard), Msg: discardMsg{}})
 	}
@@ -717,6 +727,8 @@ func (s Screen) composer() string {
 
 	title, placeholder := "new post", "Write a post"
 	switch {
+	case s.privatePost():
+		title = "new private post"
 	case s.editing != nil:
 		title, placeholder = "edit post", "Edit your post"
 	case s.mode == modePost:
@@ -777,6 +789,11 @@ func (s Screen) composer() string {
 	}
 
 	return strings.Join(parts, "\n")
+}
+
+// privatePost reports whether the draft posts as a private post: a new post marked private that mentions someone.
+func (s Screen) privatePost() bool {
+	return s.mode == modeList && s.private && len(s.draft().Entities) > 0
 }
 
 // shortcodeQuery returns the name of the shortcode being typed before the cursor, like sm for :sm, or "" when there is

@@ -79,6 +79,16 @@ func (s *Service) post(user *sdk.Authorization, draft sdk.RichDetails, replyTo *
 	return s.client.PostCommunity(context.Background(), user, rich, replyTo)
 }
 
+// postPrivate creates a post visible only to user and the users it mentions.
+func (s *Service) postPrivate(user *sdk.Authorization, draft sdk.RichDetails) (*sdk.CommunityPost, error) {
+	rich, err := payload(draft)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.client.PostPrivateCommunity(context.Background(), user, rich)
+}
+
 func (s *Service) edit(user *sdk.Authorization, id sdk.CommunityPostId, draft sdk.RichDetails) error {
 	rich, err := payload(draft)
 	if err != nil {
