@@ -240,8 +240,14 @@ func (s Screen) View() string {
 		sdk.FriendshipOutgoingRequest: "request sent",
 	}[details.Friendship]
 
+	status := ""
+	if details.IsFrozen {
+		status = "frozen, offline for more than a month"
+	}
+
 	view := ui.BoldStyle.Render(details.Nickname.Value()) + "\n" + ui.Fields(
 		"friendship", friendship,
+		"status", status,
 		"description", details.Description.Value(),
 		"interests", strings.Join(interests, ", "),
 		"social link", details.SocialLink.Value(),

@@ -674,7 +674,8 @@ func (s Screen) friendItems() []ui.Component {
 	listed := s.listed()
 	items := make([]ui.Component, len(listed))
 	for i, index := range listed {
-		items[i] = ui.NewButton(s.friends[index].Nickname.Value(), screen.Send(openFriendMsg{index: index}))
+		friend := s.friends[index]
+		items[i] = ui.NewButton(friend.Nickname.Value()+ui.Frozen(friend.IsFrozen), screen.Send(openFriendMsg{index: index}))
 	}
 
 	return items

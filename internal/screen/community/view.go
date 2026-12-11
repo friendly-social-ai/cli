@@ -435,7 +435,7 @@ func (s Screen) postButton(post sdk.CommunityPost, indent string) *ui.Button {
 // styledMeta returns author and details of post, with the author in bold.
 func styledMeta(post sdk.CommunityPost) string {
 	author, details := metaParts(post)
-	return ui.BoldStyle.Render(author) + ui.MutedStyle.Render(" · "+details)
+	return ui.BoldStyle.Render(author) + ui.Frozen(!post.Deleted() && post.Owner.IsFrozen) + ui.MutedStyle.Render(" · "+details)
 }
 
 func metaParts(post sdk.CommunityPost) (string, string) {

@@ -385,20 +385,20 @@ func (s Screen) items() []ui.Component {
 		var title string
 		switch {
 		case activity.Type == "new_request" && activity.From != nil:
-			nickname := ui.BoldStyle.Render(activity.From.Nickname.Value())
+			nickname := ui.BoldStyle.Render(activity.From.Nickname.Value()) + ui.Frozen(activity.From.IsFrozen)
 			title = "New friend request from " + nickname
 			if activity.IsMutual {
 				title = nickname + " is your friend now"
 			}
 		case activity.Type == "new_reply" && activity.Post != nil && activity.Post.Owner != nil:
-			title = "Reply from " + ui.BoldStyle.Render(activity.Post.Owner.Nickname.Value())
+			title = "Reply from " + ui.BoldStyle.Render(activity.Post.Owner.Nickname.Value()) + ui.Frozen(activity.Post.Owner.IsFrozen)
 		case activity.Type == "mention" && activity.Post != nil && activity.Post.Owner != nil:
 			title = "Mention from "
 			if activity.Post.Private {
 				title = "Private mention from "
 			}
 
-			title += ui.BoldStyle.Render(activity.Post.Owner.Nickname.Value())
+			title += ui.BoldStyle.Render(activity.Post.Owner.Nickname.Value()) + ui.Frozen(activity.Post.Owner.IsFrozen)
 		case activity.Type == "indirect_replies" && activity.Post != nil:
 			title = "New replies"
 		default:

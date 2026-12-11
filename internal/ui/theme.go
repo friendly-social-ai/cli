@@ -118,6 +118,15 @@ func Fields(pairs ...string) string {
 	return strings.Join(lines, "\n")
 }
 
+// Frozen returns a muted " (frozen)" to put after the nickname of a frozen user, or "" when frozen is false.
+func Frozen(frozen bool) string {
+	if !frozen {
+		return ""
+	}
+
+	return MutedStyle.Render(" (frozen)")
+}
+
 // Empty centers title in a width by height area, with key k and desc below it as a hint. Screens show it when they
 // have nothing to list.
 func Empty(width, height int, title, k, desc string) string {
