@@ -14,6 +14,7 @@ import (
 	"git.getfriend.ly/ai/cli/internal/router"
 	"git.getfriend.ly/ai/cli/internal/screen"
 	"git.getfriend.ly/ai/cli/internal/screen/auth"
+	"git.getfriend.ly/ai/cli/internal/screen/community"
 	"git.getfriend.ly/ai/cli/internal/ui"
 	sdk "git.getfriend.ly/ai/golang-sdk"
 )
@@ -43,6 +44,17 @@ type (
 	filterMsg      struct{}
 	filterDoneMsg  struct{}
 	clearFilterMsg struct{}
+	togglePostsMsg struct{}
+	morePostsMsg   struct{}
+	// openPostMsg opens the post at index.
+	openPostMsg struct{ index int }
+	// postsMsg carries a page of posts of user, added after the shown ones when more is set
+	postsMsg struct {
+		user *sdk.Authorization
+		page *sdk.Cursor[sdk.CommunityPost]
+		more bool
+		err  error
+	}
 	// loadedMsg carries profile and friends of the logged in user. The request wraps it into router.TargetMsg so it
 	// reaches this screen. friendsErr is set when only the friends failed to load.
 	loadedMsg struct {
@@ -120,6 +132,11 @@ type Screen struct {
 	self *sdk.UserDetails
 	// friends are listed under the profile, nil until they load
 	friends []sdk.UserDetails
+	// showPosts lists the user's own posts in place of friends. The first page loads each time the posts show.
+	showPosts    bool
+	posts        []sdk.CommunityPost
+	postsNext    *sdk.CursorId
+	loadingPosts bool
 	// showEmail reveals bound email, which is masked by default
 	showEmail bool
 	// invite is the link others add the user by, empty until the user asks for it
@@ -142,6 +159,7 @@ type Screen struct {
 		// nickname.
 		friends *ui.List
 		filter  *ui.Filter
+		posts   *ui.List
 
 		list   *ui.List
 		fields []*ui.Field
@@ -196,6 +214,8 @@ func New(service *Service) Screen {
 	result.content.list = ui.NewList()
 	result.content.friends = ui.NewList()
 	result.content.filter = ui.NewFilter()
+	result.content.posts = ui.NewList()
+	result.content.posts.SetGap(1)
 	return result
 }
 
@@ -246,20 +266,33 @@ func (s Screen) actions() []ui.Action {
 		}
 	case s.user != nil:
 		var actions []ui.Action
-		if len(s.listed()) > 0 {
-			actions = append(actions, ui.Action{Key: keys.Bind("open friend", keys.Navigation.Open)})
-		}
+		if s.showPosts {
+			if len(s.posts) > 0 {
+				actions = append(actions, ui.Action{Key: keys.Bind("open post", keys.Navigation.Open)})
+			}
+		} else {
+			if len(s.listed()) > 0 {
+				actions = append(actions, ui.Action{Key: keys.Bind("open friend", keys.Navigation.Open)})
+			}
 
-		if len(s.friends) > 0 {
-			actions = append(actions, ui.Action{Key: keys.Bind("filter", keys.Common.Filter), Msg: filterMsg{}})
-		}
+			if len(s.friends) > 0 {
+				actions = append(actions, ui.Action{Key: keys.Bind("filter", keys.Common.Filter), Msg: filterMsg{}})
+			}
 
-		if s.content.filter.Query() != "" {
-			actions = append(actions, ui.Action{Key: keys.Bind("clear filter", keys.Common.Cancel), Msg: clearFilterMsg{}})
+			if s.content.filter.Query() != "" {
+				actions = append(actions, ui.Action{Key: keys.Bind("clear filter", keys.Common.Cancel), Msg: clearFilterMsg{}})
+			}
 		}
 
 		if s.self != nil {
-			actions = append(actions, ui.Action{Key: keys.Bind("edit profile", keys.Profile.Edit), Msg: editMsg{}})
+			desc := "show posts"
+			if s.showPosts {
+				desc = "show friends"
+			}
+
+			actions = append(actions,
+				ui.Action{Key: keys.Bind(desc, keys.Profile.TogglePosts), Msg: togglePostsMsg{}},
+				ui.Action{Key: keys.Bind("edit profile", keys.Profile.Edit), Msg: editMsg{}})
 		}
 
 		// the footer drops hints from the end when they don't fit, so the rarely used email keys and logout come last
@@ -353,6 +386,10 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		s.width = msg.Width
 		s.height = msg.Height
+		s.content.posts.Set(s.postItems()...)
+		return s, nil
+	case screen.MinuteMsg:
+		s.content.posts.Set(s.postItems()...)
 		return s, nil
 	case editMsg:
 		interests := make([]string, len(s.self.Interests.Value()))
@@ -554,6 +591,8 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.content.filter.Stop()
 		s.content.filter.Clear()
 		s.content.friends.Reset()
+		s.showPosts, s.posts, s.postsNext, s.loadingPosts = false, nil, nil, false
+		s.content.posts.Reset()
 		s.content.status.Set("")
 		return s, nil
 	case auth.LoginMsg:
@@ -606,6 +645,53 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		return s, tea.Sequence(
 			screen.Send(router.TargetMsg{Type: screen.TypeUser, Inner: screen.OpenUserMsg{Person: s.friends[msg.index], From: screen.TypeProfile}}),
 			screen.Send(screen.ChangeMsg{NewType: screen.TypeUser}))
+	case togglePostsMsg:
+		s.showPosts = !s.showPosts
+		if !s.showPosts {
+			return s, nil
+		}
+
+		s.posts, s.postsNext = nil, nil
+		s.content.posts.Reset()
+		s.loadingPosts = true
+		s.content.status.Busy("loading posts")
+		return s, s.loadPosts(nil)
+	case morePostsMsg:
+		if s.loadingPosts || s.postsNext == nil {
+			return s, nil
+		}
+
+		s.loadingPosts = true
+		return s, s.loadPosts(s.postsNext)
+	case postsMsg:
+		// drop posts of a user who logged out before they arrived
+		if msg.user != s.user {
+			return s, nil
+		}
+
+		s.loadingPosts = false
+		if msg.err != nil {
+			s.content.status.Set(ui.DangerStyle.Render(screen.ErrorText(msg.err)))
+			return s, nil
+		}
+
+		s.postsNext = msg.page.NextId
+		if msg.more {
+			s.posts = append(s.posts, msg.page.Data...)
+			s.content.posts.Set(s.postItems()...)
+		} else {
+			s.posts = msg.page.Data
+			s.content.posts.Reset(s.postItems()...)
+			s.content.status.Set("")
+		}
+
+		return s, nil
+	case openPostMsg:
+		s.confirmLogout, s.confirmUnlink = false, false
+		// the post opens before the screen changes, so its previous view never shows
+		return s, tea.Sequence(
+			screen.Send(router.TargetMsg{Type: screen.TypeCommunity, Inner: community.OpenMsg{Post: s.posts[msg.index], From: screen.TypeProfile}}),
+			screen.Send(screen.ChangeMsg{NewType: screen.TypeCommunity}))
 	case filterMsg:
 		s.content.filter.Start()
 		return s, nil
@@ -640,13 +726,49 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		return s, cmd
 	}
 
-	// moving to another friend drops pending logout and unlink confirmation, like any other key
+	// moving to another friend or post drops pending logout and unlink confirmation, like any other key
 	if ui.Moves(msg) {
 		s.confirmLogout, s.confirmUnlink = false, false
 	}
 
-	_, cmd := s.content.friends.Update(msg)
+	if !s.showPosts {
+		_, cmd := s.content.friends.Update(msg)
+		return s, cmd
+	}
+
+	_, cmd := s.content.posts.Update(msg)
+
+	// load the next page when the cursor gets close to the end, or the wheel scrolls the end on screen
+	if ui.Moves(msg) && (s.content.posts.Cursor() >= s.content.posts.Len()-3 || s.content.posts.AtEnd()) {
+		model, more := s.Update(morePostsMsg{})
+		return model, tea.Batch(cmd, more)
+	}
+
 	return s, cmd
+}
+
+// loadPosts loads the page of the user's own posts starting from cursor, or the first page when cursor is nil.
+func (s Screen) loadPosts(cursor *sdk.CursorId) tea.Cmd {
+	current, self := s.user, *s.self
+	return func() tea.Msg {
+		page, err := s.service.posts(current, self, cursor)
+		return router.TargetMsg{Type: screen.TypeProfile, Inner: postsMsg{user: current, page: page, more: cursor != nil, err: err}}
+	}
+}
+
+// postItems builds a button for each of the user's posts. The button opens the post.
+func (s Screen) postItems() []ui.Component {
+	width := 74
+	if s.width > 0 {
+		width = max(s.width-6, 20)
+	}
+
+	items := make([]ui.Component, len(s.posts))
+	for i, post := range s.posts {
+		items[i] = ui.NewButton(community.Preview(post, width), screen.Send(openPostMsg{index: i}))
+	}
+
+	return items
 }
 
 // reloadFriends loads friends again, since they change on other screens. Like a poll, it logs a failure and keeps the
@@ -844,7 +966,13 @@ func (s Screen) View() string {
 		parts = append(parts, s.inviterView())
 	}
 
-	if profile != "" {
+	switch {
+	case profile != "" && s.showPosts:
+		parts = append(parts, ui.BoldStyle.Render("posts"))
+		if len(s.posts) == 0 && !s.loadingPosts {
+			parts = append(parts, ui.MutedStyle.Render("no posts yet"))
+		}
+	case profile != "":
 		parts = append(parts, ui.BoldStyle.Render(fmt.Sprintf("friends (%d)", len(s.friends))))
 		if len(s.friends) == 0 {
 			parts = append(parts, ui.MutedStyle.Render("no friends yet"))
@@ -860,14 +988,19 @@ func (s Screen) View() string {
 	}
 
 	header := strings.Join(parts, "\n\n")
-	if s.content.friends.Len() == 0 {
+	list := s.content.friends
+	if s.showPosts {
+		list = s.content.posts
+	}
+
+	if list.Len() == 0 {
 		return header
 	}
 
-	// the friends list fills the height left under everything else, so the logout warning stays on screen
-	s.content.friends.SetWidth(s.width)
-	s.content.friends.SetHeight(max(s.height-lipgloss.Height(header)-1, 3))
+	// the list fills the height left under everything else, so the logout warning stays on screen
+	list.SetWidth(s.width)
+	list.SetHeight(max(s.height-lipgloss.Height(header)-1, 3))
 	// the list starts below the header and the blank line after it
-	s.content.friends.SetTop(lipgloss.Height(header) + 1)
-	return lipgloss.JoinVertical(lipgloss.Left, header, "", s.content.friends.View())
+	list.SetTop(lipgloss.Height(header) + 1)
+	return lipgloss.JoinVertical(lipgloss.Left, header, "", list.View())
 }

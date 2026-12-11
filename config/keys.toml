@@ -63,6 +63,7 @@ skip                = "x"
 # Profile is your own profile.
 [profile]
 edit                = "e"
+toggle_posts        = "p"
 toggle_email        = "v"
 link_email          = "m"
 unlink_email        = "u"

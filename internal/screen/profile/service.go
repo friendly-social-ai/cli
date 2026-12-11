@@ -105,6 +105,11 @@ func (s *Service) friends(user *sdk.Authorization) ([]sdk.UserDetails, error) {
 	return network.Friends, nil
 }
 
+// posts returns a page of the user's own top-level posts starting from cursor, or the first page when cursor is nil.
+func (s *Service) posts(user *sdk.Authorization, self sdk.UserDetails, cursor *sdk.CursorId) (*sdk.Cursor[sdk.CommunityPost], error) {
+	return s.client.ListUserCommunity(context.Background(), user, self.Id, self.AccessHash, cursor)
+}
+
 // Errors of adding a friend by invite and of confirming an email, worded for the status.
 var (
 	errInvalidInvite = errors.New("invalid invite link")

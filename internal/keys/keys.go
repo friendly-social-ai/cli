@@ -183,9 +183,10 @@ var People = struct{ Connect, Skip *Action }{
 
 // Profile holds keys of the profile screen.
 var Profile = struct {
-	Edit, ToggleEmail, LinkEmail, UnlinkEmail, Invite, RevokeInvite, AddFriend, Logout *Action
+	Edit, TogglePosts, ToggleEmail, LinkEmail, UnlinkEmail, Invite, RevokeInvite, AddFriend, Logout *Action
 }{
 	Edit:         define("profile", "edit", "e"),
+	TogglePosts:  define("profile", "toggle_posts", "p"),
 	ToggleEmail:  define("profile", "toggle_email", "v"),
 	LinkEmail:    define("profile", "link_email", "m"),
 	UnlinkEmail:  define("profile", "unlink_email", "u"),

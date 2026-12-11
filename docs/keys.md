@@ -80,6 +80,7 @@ screen, or a screen key that a navigation key would take first. Nothing from the
 | `people` | `connect` | `a` |
 | | `skip` | `x` |
 | `profile` | `edit` | `e` |
+| | `toggle_posts` | `p` |
 | | `toggle_email` | `v` |
 | | `link_email` | `m` |
 | | `unlink_email` | `u` |
