@@ -22,13 +22,14 @@ type link struct {
 }
 
 // links returns links of text in order of appearance without duplicates: markdown links labelled by their text,
-// images numbered, and plain URLs labelled by themselves.
+// images numbered, video and audio labelled by tag name, and plain URLs labelled by themselves.
 func links(text string) []link {
 	type found struct {
 		at int
 		link
 	}
 
+	text = mediaTagPattern.ReplaceAllString(text, "[$1]($2)")
 	var all []found
 	var taken [][]int
 	images := 0

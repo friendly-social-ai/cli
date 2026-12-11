@@ -22,6 +22,9 @@ import (
 var (
 	// imagePattern matches markdown image and captures its URL.
 	imagePattern = regexp.MustCompile(`!\[[^\]]*\]\(([^)\s]+)\)`)
+	// mediaTagPattern matches a video or audio HTML tag and captures the tag name and its URL. The web plays these tags
+	// and glamour drops them.
+	mediaTagPattern = regexp.MustCompile(`<(video|audio)\b[^>]*\ssrc=["'](https?://[^"'\s]+)["'][^>]*>(?:\s*</(?:video|audio)>)?`)
 	// inlineLinkPattern matches markdown link and captures its text.
 	inlineLinkPattern = regexp.MustCompile(`\[([^\]]*)\]\([^)\s]*\)`)
 	// blockMarkPattern matches heading, quote and list marks starting a line.
@@ -515,15 +518,16 @@ func markdownEscapes() []string {
 	return pairs
 }
 
-// FirstLine returns the first line of post text for previews. It shows images as [image], removes markdown marks,
-// shows math as Unicode and turns shortcodes into emoji. A post that starts with display math shows that math on one
-// line.
+// FirstLine returns the first line of post text for previews. It shows images as [image], video and audio as [video]
+// and [audio], removes markdown marks, shows math as Unicode and turns shortcodes into emoji. A post that starts with
+// display math shows that math on one line.
 func FirstLine(post sdk.CommunityPost) string {
 	if post.Deleted() {
 		return "this post was deleted"
 	}
 
 	text := mentions(*post.Rich, func(user sdk.UserDetails) string { return "@" + mentionName(user) })
+	text = mediaTagPattern.ReplaceAllString(text, "[$1]")
 	text = strings.TrimSpace(imagePattern.ReplaceAllString(text, "[image]"))
 	if blocks := ui.DisplayMath(text); len(blocks) > 0 && blocks[0].Start == 0 {
 		return ui.PlainDisplayMath(blocks[0].TeX)
@@ -618,8 +622,10 @@ func (s Screen) opened() string {
 	return ansi.Truncate(styledMeta(post), s.textWidth(), "…") + "\n" + body
 }
 
-// body renders post text as markdown wrapped to screen width and draws its images and display math in place.
+// body renders post text as markdown wrapped to screen width and draws its images and display math in place. Video
+// and audio show as links.
 func (s Screen) body(text string) string {
+	text = mediaTagPattern.ReplaceAllString(text, "[$1]($2)")
 	var parts []string
 	last := 0
 	for _, m := range media(text) {

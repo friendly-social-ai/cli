@@ -58,3 +58,20 @@ func TestFirstLineCutsLongMentions(t *testing.T) {
 		t.Errorf("FirstLine() = %q, want %q", got, want)
 	}
 }
+
+func TestFirstLineShowsMediaTags(t *testing.T) {
+	tests := []struct {
+		name, text, want string
+	}{
+		{"video", `look <video src="https://example.com/a.mp4"></video>`, "look [video]"},
+		{"audio", `<audio controls src='https://example.com/a.mp3'/> listen`, "[audio] listen"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := FirstLine(sdk.CommunityPost{Rich: &sdk.RichDetails{Markdown: tt.text}}); got != tt.want {
+				t.Errorf("FirstLine(%q) = %q, want %q", tt.text, got, tt.want)
+			}
+		})
+	}
+}
