@@ -16,7 +16,6 @@ import (
 	"git.getfriend.ly/ai/cli/internal/router"
 	"git.getfriend.ly/ai/cli/internal/screen"
 	"git.getfriend.ly/ai/cli/internal/screen/auth"
-	"git.getfriend.ly/ai/cli/internal/screen/user"
 	"git.getfriend.ly/ai/cli/internal/ui"
 	sdk "git.getfriend.ly/ai/golang-sdk"
 )
@@ -1157,7 +1156,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		return s, tea.Batch(tea.SetClipboard(msg.text), s.content.status.Notice("copied "+msg.what))
 	case authorMsg:
 		return s, tea.Sequence(
-			screen.Send(router.TargetMsg{Type: screen.TypeUser, Inner: user.OpenMsg{Person: msg.owner, From: screen.TypeCommunity}}),
+			screen.Send(router.TargetMsg{Type: screen.TypeUser, Inner: screen.OpenUserMsg{Person: msg.owner, From: screen.TypeCommunity}}),
 			screen.Send(screen.ChangeMsg{NewType: screen.TypeUser}))
 	case editMsg:
 		post, _ := s.cursorPost()

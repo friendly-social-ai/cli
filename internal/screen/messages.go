@@ -1,6 +1,9 @@
 package screen
 
-import tea "charm.land/bubbletea/v2"
+import (
+	tea "charm.land/bubbletea/v2"
+	sdk "git.getfriend.ly/ai/golang-sdk"
+)
 
 // Send returns command delivering msg.
 func Send(msg tea.Msg) tea.Cmd {
@@ -36,3 +39,9 @@ type ShownMsg struct{}
 
 // HiddenMsg reaches a screen when another one replaces it as the current one.
 type HiddenMsg struct{}
+
+// OpenUserMsg asks user screen to show the profile of Person. From is the screen to return to.
+type OpenUserMsg struct {
+	Person sdk.UserDetails
+	From   Type
+}

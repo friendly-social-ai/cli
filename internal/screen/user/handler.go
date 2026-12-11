@@ -15,12 +15,6 @@ import (
 	sdk "git.getfriend.ly/ai/golang-sdk"
 )
 
-// OpenMsg asks user screen to show the profile of person. From is the screen to return to.
-type OpenMsg struct {
-	Person sdk.UserDetails
-	From   screen.Type
-}
-
 // Messages produced by key actions of the screen.
 type (
 	connectMsg      struct{}
@@ -160,7 +154,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case auth.LogoutMsg:
 		s.user, s.profile, s.confirmRemove = nil, nil, false
 		s.content.status.Set("")
-	case OpenMsg:
+	case screen.OpenUserMsg:
 		s.person, s.from, s.profile, s.confirmRemove, s.sending = msg.Person, msg.From, nil, false, false
 		return s, s.load()
 	case loadedMsg:

@@ -14,7 +14,6 @@ import (
 	"git.getfriend.ly/ai/cli/internal/router"
 	"git.getfriend.ly/ai/cli/internal/screen"
 	"git.getfriend.ly/ai/cli/internal/screen/auth"
-	"git.getfriend.ly/ai/cli/internal/screen/user"
 	"git.getfriend.ly/ai/cli/internal/ui"
 	sdk "git.getfriend.ly/ai/golang-sdk"
 )
@@ -605,7 +604,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		}
 
 		return s, tea.Sequence(
-			screen.Send(router.TargetMsg{Type: screen.TypeUser, Inner: user.OpenMsg{Person: s.friends[msg.index], From: screen.TypeProfile}}),
+			screen.Send(router.TargetMsg{Type: screen.TypeUser, Inner: screen.OpenUserMsg{Person: s.friends[msg.index], From: screen.TypeProfile}}),
 			screen.Send(screen.ChangeMsg{NewType: screen.TypeUser}))
 	case filterMsg:
 		s.content.filter.Start()

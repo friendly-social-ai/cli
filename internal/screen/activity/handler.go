@@ -10,7 +10,6 @@ import (
 	"git.getfriend.ly/ai/cli/internal/screen"
 	"git.getfriend.ly/ai/cli/internal/screen/auth"
 	"git.getfriend.ly/ai/cli/internal/screen/community"
-	"git.getfriend.ly/ai/cli/internal/screen/user"
 	"git.getfriend.ly/ai/cli/internal/ui"
 	sdk "git.getfriend.ly/ai/golang-sdk"
 	"github.com/charmbracelet/x/ansi"
@@ -331,7 +330,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		var open tea.Msg
 		if activity.From != nil {
 			// a friend request opens the profile of its sender, like the web
-			target, open = screen.TypeUser, user.OpenMsg{Person: *activity.From, From: screen.TypeActivity}
+			target, open = screen.TypeUser, screen.OpenUserMsg{Person: *activity.From, From: screen.TypeActivity}
 		} else {
 			// new replies under a post open at their common denominator, like the web
 			post := *activity.Post
