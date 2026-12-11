@@ -10,6 +10,8 @@ git.getfriend.ly/ai/golang-sdk v0.0.0-20261203045259-88f668dfcc2c h1:EGbRFeE8O9M
 git.getfriend.ly/ai/golang-sdk v0.0.0-20261203045259-88f668dfcc2c/go.mod h1:iRCUrSyNOu42/Fmzd+PPF82+g44EFW+d3dAGolJvrZc=
 git.getfriend.ly/ai/golang-sdk v0.0.0-20261205165641-9899b49bc6f7 h1:rkMb7nlozYtvS3sqRQ+sknGrSzD38HUbs4Tn4bg8EmU=
 git.getfriend.ly/ai/golang-sdk v0.0.0-20261205165641-9899b49bc6f7/go.mod h1:iRCUrSyNOu42/Fmzd+PPF82+g44EFW+d3dAGolJvrZc=
+git.getfriend.ly/ai/golang-sdk v0.0.0-20261211124703-bcd272886beb h1:FPW1j0Z5OMfNS6qYayzyidsdadJAUSRVHWZTf9Lxry8=
+git.getfriend.ly/ai/golang-sdk v0.0.0-20261211124703-bcd272886beb/go.mod h1:iRCUrSyNOu42/Fmzd+PPF82+g44EFW+d3dAGolJvrZc=
 github.com/BurntSushi/toml v1.6.0 h1:dRaEfpa2VI55EwlIW72hMRHdWouJeRF7TPYhI+AUQjk=
 github.com/BurntSushi/toml v1.6.0/go.mod h1:ukJfTF/6rtPPRCnwkur4qwRxa8vTRFBF0uk2lLoLwho=
 github.com/Masterminds/semver/v3 v3.5.0 h1:kQceYJfbupGfZOKZQg0kou0DgAKhzDg2NZPAwZ/2OOE=
