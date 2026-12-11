@@ -11,6 +11,7 @@ import (
 	"git.getfriend.ly/ai/cli/internal/router"
 	"git.getfriend.ly/ai/cli/internal/screen"
 	"git.getfriend.ly/ai/cli/internal/screen/auth"
+	"git.getfriend.ly/ai/cli/internal/screen/community"
 	"git.getfriend.ly/ai/cli/internal/ui"
 	sdk "git.getfriend.ly/ai/golang-sdk"
 )
@@ -22,13 +23,22 @@ type (
 	cancelRemoveMsg struct{}
 	openSocialMsg   struct{}
 	backMsg         struct{}
-	// loadedMsg carries the profile of person. The request wraps it into router.TargetMsg so it reaches this screen.
-	// notice tells what a finished request did.
+	moreMsg         struct{}
+	openPostMsg     struct{ index int }
+	// loadedMsg carries the profile of person and the first page of their posts, which is nil unless they are friends.
+	// The request wraps it into router.TargetMsg so it reaches this screen. notice tells what a finished request did.
 	loadedMsg struct {
 		person  sdk.UserId
 		profile *sdk.UserProfile
+		posts   *sdk.Cursor[sdk.CommunityPost]
 		err     error
 		notice  string
+	}
+	// postsMsg carries the next page of posts of person
+	postsMsg struct {
+		person sdk.UserId
+		page   *sdk.Cursor[sdk.CommunityPost]
+		err    error
 	}
 )
 
@@ -41,6 +51,10 @@ type Screen struct {
 	profile *sdk.UserProfile
 	from    screen.Type
 
+	posts       []sdk.CommunityPost
+	next        *sdk.CursorId
+	loadingMore bool
+
 	// confirmRemove asks to press the key again before ending the friendship
 	confirmRemove bool
 	// sending hides connect and remove while one of them runs
@@ -48,9 +62,11 @@ type Screen struct {
 
 	content struct {
 		status *ui.Status
+		posts  *ui.List
 	}
 
-	width int
+	width  int
+	height int
 }
 
 // New creates new Screen from Service.
@@ -60,6 +76,8 @@ func New(service *Service) Screen {
 	}
 
 	result.content.status = ui.NewStatus()
+	result.content.posts = ui.NewList()
+	result.content.posts.SetGap(1)
 	return result
 }
 
@@ -112,8 +130,27 @@ func (s Screen) load() tea.Cmd {
 	user, person := s.user, s.person
 	s.content.status.Busy("loading")
 	return func() tea.Msg {
-		profile, err := s.service.get(user, person)
-		return router.TargetMsg{Type: screen.TypeUser, Inner: loadedMsg{person: person.Id, profile: profile, err: err}}
+		return router.TargetMsg{Type: screen.TypeUser, Inner: s.fetch(user, person, "")}
+	}
+}
+
+// fetch loads the profile of person and, when they are friends, the first page of their posts. The backend answers 404
+// for posts of anyone else.
+func (s Screen) fetch(user *sdk.Authorization, person sdk.UserDetails, notice string) loadedMsg {
+	profile, err := s.service.get(user, person)
+	if err != nil || profile.User.Friendship != sdk.FriendshipFriends {
+		return loadedMsg{person: person.Id, profile: profile, err: err, notice: notice}
+	}
+
+	posts, err := s.service.posts(user, person, nil)
+	return loadedMsg{person: person.Id, profile: profile, posts: posts, err: err, notice: notice}
+}
+
+func (s Screen) loadMore() tea.Cmd {
+	user, person, next := s.user, s.person, s.next
+	return func() tea.Msg {
+		page, err := s.service.posts(user, person, next)
+		return router.TargetMsg{Type: screen.TypeUser, Inner: postsMsg{person: person.Id, page: page, err: err}}
 	}
 }
 
@@ -127,9 +164,8 @@ func (s Screen) request(status, notice string, fn func(*sdk.Authorization, sdk.U
 			return router.TargetMsg{Type: screen.TypeUser, Inner: loadedMsg{person: person.Id, err: err}}
 		}
 
-		profile, err := s.service.get(user, person)
 		return tea.BatchMsg{
-			screen.Send(router.TargetMsg{Type: screen.TypeUser, Inner: loadedMsg{person: person.Id, profile: profile, err: err, notice: notice}}),
+			screen.Send(router.TargetMsg{Type: screen.TypeUser, Inner: s.fetch(user, person, notice)}),
 			screen.Send(router.TargetMsg{Type: screen.TypeActivity, Inner: screen.PollMsg{}}),
 		}
 	}
@@ -148,14 +184,21 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			return s, screen.Send(action)
 		}
 	case tea.WindowSizeMsg:
-		s.width = msg.Width
+		s.width, s.height = msg.Width, msg.Height
+		s.content.posts.Set(s.postItems()...)
+		return s, nil
+	case screen.MinuteMsg:
+		s.content.posts.Set(s.postItems()...)
+		return s, nil
 	case auth.LoginMsg:
 		s.user = msg.User
 	case auth.LogoutMsg:
 		s.user, s.profile, s.confirmRemove = nil, nil, false
+		s.setPosts(nil)
 		s.content.status.Set("")
 	case screen.OpenUserMsg:
 		s.person, s.from, s.profile, s.confirmRemove, s.sending = msg.Person, msg.From, nil, false, false
+		s.setPosts(nil)
 		return s, s.load()
 	case loadedMsg:
 		// drop a response for a person left before it arrived
@@ -164,12 +207,17 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		}
 
 		s.sending = false
+		// a profile that loaded stays even when its posts failed
+		if msg.profile != nil {
+			s.profile = msg.profile
+			s.setPosts(msg.posts)
+		}
+
 		if msg.err != nil {
 			s.content.status.Set(ui.DangerStyle.Render(screen.ErrorText(msg.err)))
 			return s, nil
 		}
 
-		s.profile = msg.profile
 		s.content.status.Set("")
 		if msg.notice != "" {
 			return s, s.content.status.Notice(msg.notice)
@@ -201,11 +249,71 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 
 			return nil
 		}
+	case moreMsg:
+		if s.loadingMore || s.next == nil {
+			return s, nil
+		}
+
+		s.loadingMore = true
+		return s, s.loadMore()
+	case postsMsg:
+		if msg.person != s.person.Id {
+			return s, nil
+		}
+
+		s.loadingMore = false
+		if msg.err != nil {
+			s.content.status.Set(ui.DangerStyle.Render(screen.ErrorText(msg.err)))
+			return s, nil
+		}
+
+		s.posts, s.next = append(s.posts, msg.page.Data...), msg.page.NextId
+		s.content.posts.Set(s.postItems()...)
+		return s, nil
+	case openPostMsg:
+		// the post opens before the screen changes, so its previous view never shows
+		return s, tea.Sequence(
+			screen.Send(router.TargetMsg{Type: screen.TypeCommunity, Inner: community.OpenMsg{Post: s.posts[msg.index], From: screen.TypeUser}}),
+			screen.Send(screen.ChangeMsg{NewType: screen.TypeCommunity}),
+		)
 	case backMsg:
 		return s, screen.Send(screen.ChangeMsg{NewType: s.from})
 	}
 
-	return s, nil
+	_, cmd := s.content.posts.Update(msg)
+
+	// load the next page when the cursor gets close to the end, or the wheel scrolls the end on screen
+	if ui.Moves(msg) && (s.content.posts.Cursor() >= s.content.posts.Len()-3 || s.content.posts.AtEnd()) {
+		model, more := s.Update(moreMsg{})
+		return model, tea.Batch(cmd, more)
+	}
+
+	return s, cmd
+}
+
+// setPosts shows the first page of posts, or none when page is nil.
+func (s *Screen) setPosts(page *sdk.Cursor[sdk.CommunityPost]) {
+	s.posts, s.next, s.loadingMore = nil, nil, false
+	if page != nil {
+		s.posts, s.next = page.Data, page.NextId
+	}
+
+	s.content.posts.Reset(s.postItems()...)
+}
+
+// postItems builds a button for each post. The button opens the post.
+func (s Screen) postItems() []ui.Component {
+	width := 74
+	if s.width > 0 {
+		width = max(s.width-6, 20)
+	}
+
+	items := make([]ui.Component, len(s.posts))
+	for i, post := range s.posts {
+		items[i] = ui.NewButton(community.Preview(post, width), screen.Send(openPostMsg{index: i}))
+	}
+
+	return items
 }
 
 func (s Screen) Status() *ui.Status {
@@ -250,6 +358,23 @@ func (s Screen) View() string {
 		view += "\n\n" + ui.DangerStyle.Render("Remove "+details.Nickname.Value()+" from friends? Press "+keys.User.Remove.Key()+" again to confirm.")
 	}
 
+	if details.Friendship == sdk.FriendshipFriends {
+		view += "\n\n" + ui.BoldStyle.Render("posts")
+		if len(s.posts) == 0 {
+			view += "\n\n" + ui.MutedStyle.Render("no posts yet")
+		}
+	}
+
 	// long descriptions wrap to the window instead of running off its edge
-	return lipgloss.NewStyle().Width(max(s.width, 20)).Render(view)
+	header := lipgloss.NewStyle().Width(max(s.width, 20)).Render(view)
+	if s.content.posts.Len() == 0 {
+		return header
+	}
+
+	// the posts fill the height left under the profile
+	s.content.posts.SetWidth(s.width)
+	s.content.posts.SetHeight(max(s.height-lipgloss.Height(header)-1, 3))
+	// the list starts below the profile and the blank line after it
+	s.content.posts.SetTop(lipgloss.Height(header) + 1)
+	return lipgloss.JoinVertical(lipgloss.Left, header, "", s.content.posts.View())
 }

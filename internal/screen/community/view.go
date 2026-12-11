@@ -467,6 +467,13 @@ func metaParts(post sdk.CommunityPost) (string, string) {
 	return post.Owner.Nickname.Value(), strings.Join(parts, " · ")
 }
 
+// Preview returns details of post and its first line, each on its own line and cut to width. The user and profile
+// screens list posts with it.
+func Preview(post sdk.CommunityPost, width int) string {
+	_, details := metaParts(post)
+	return ui.MutedStyle.Render(ansi.Truncate(details, width, "…")) + "\n" + ansi.Truncate(FirstLine(post), width, "…")
+}
+
 // postText returns the markdown of post with mentions in bold, "" when it was deleted.
 func postText(post sdk.CommunityPost) string {
 	if post.Rich == nil {
