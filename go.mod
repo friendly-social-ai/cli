@@ -7,7 +7,7 @@ require (
 	charm.land/bubbletea/v2 v2.3.0
 	charm.land/glamour/v2 v2.1.0
 	charm.land/lipgloss/v2 v2.1.1
-	git.getfriend.ly/ai/golang-sdk v0.0.0-20261211130209-9a50e75488d9
+	git.getfriend.ly/ai/golang-sdk v0.0.0-20261213132946-f97c37462f91
 	github.com/BurntSushi/toml v1.6.0
 	github.com/atotto/clipboard v0.1.4
 	github.com/charmbracelet/colorprofile v0.4.3
