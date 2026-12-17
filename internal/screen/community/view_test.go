@@ -2,8 +2,10 @@ package community
 
 import (
 	"testing"
+	"time"
 
 	sdk "git.getfriend.ly/ai/golang-sdk"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestFirstLineShowsLeadingDisplayMath(t *testing.T) {
@@ -71,6 +73,43 @@ func TestFirstLineShowsMediaTags(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := FirstLine(sdk.CommunityPost{Rich: &sdk.RichDetails{Markdown: tt.text}}); got != tt.want {
 				t.Errorf("FirstLine(%q) = %q, want %q", tt.text, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPreviewShowsSharedPosts(t *testing.T) {
+	user := func(id int64, name string) sdk.UserDetails {
+		nickname, err := sdk.NewNickname(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return sdk.UserDetails{Id: sdk.NewUserId(id), Nickname: nickname}
+	}
+
+	alice, bob, carol := user(1, "alice"), user(2, "bob"), user(3, "carol")
+	post := sdk.CommunityPost{
+		Type:     "plain",
+		Instant:  time.Now(),
+		Rich:     &sdk.RichDetails{Markdown: "hello"},
+		Owner:    &bob,
+		SharedBy: []sdk.UserDetails{alice, carol},
+	}
+
+	tests := []struct {
+		name  string
+		owner sdk.UserId
+		want  string
+	}{
+		{"shared by the listed user", alice.Id, "bob · just now · via alice +1\nhello"},
+		{"posted by the listed user", bob.Id, "just now · via alice +1\nhello"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ansi.Strip(Preview(post, tt.owner, 80)); got != tt.want {
+				t.Errorf("Preview() = %q, want %q", got, tt.want)
 			}
 		})
 	}

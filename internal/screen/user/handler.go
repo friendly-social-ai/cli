@@ -310,7 +310,7 @@ func (s Screen) postItems() []ui.Component {
 
 	items := make([]ui.Component, len(s.posts))
 	for i, post := range s.posts {
-		items[i] = ui.NewButton(community.Preview(post, width), screen.Send(openPostMsg{index: i}))
+		items[i] = ui.NewButton(community.Preview(post, s.person.Id, width), screen.Send(openPostMsg{index: i}))
 	}
 
 	return items

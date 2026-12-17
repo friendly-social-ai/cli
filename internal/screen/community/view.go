@@ -455,6 +455,15 @@ func metaParts(post sdk.CommunityPost) (string, string) {
 		parts = append(parts, "edited")
 	}
 
+	if sharers := post.SharedBy; len(sharers) > 0 {
+		via := "via " + sharers[0].Nickname.Value()
+		if len(sharers) > 1 {
+			via += fmt.Sprintf(" +%d", len(sharers)-1)
+		}
+
+		parts = append(parts, via)
+	}
+
 	if previews := post.ReplyPreviews; len(previews) > 0 {
 		replies := "replies from " + previews[0].Nickname.Value()
 		if len(previews) > 1 {
@@ -468,9 +477,13 @@ func metaParts(post sdk.CommunityPost) (string, string) {
 }
 
 // Preview returns details of post and its first line, each on its own line and cut to width. The user and profile
-// screens list posts with it.
-func Preview(post sdk.CommunityPost, width int) string {
-	_, details := metaParts(post)
+// screens list the posts of owner with it. When someone else wrote post, the details start with the author's nickname.
+func Preview(post sdk.CommunityPost, owner sdk.UserId, width int) string {
+	author, details := metaParts(post)
+	if post.Owner != nil && post.Owner.Id != owner {
+		details = author + " · " + details
+	}
+
 	return ui.MutedStyle.Render(ansi.Truncate(details, width, "…")) + "\n" + ansi.Truncate(FirstLine(post), width, "…")
 }
 
