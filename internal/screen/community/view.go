@@ -255,6 +255,15 @@ func (s Screen) actions() []ui.Action {
 	}
 
 	actions = append(actions, ui.Action{Key: keys.Bind("reply", keys.Community.Reply), Msg: composeMsg{}})
+	if s.content.list.Cursor() == 0 && s.shareable() && !s.sharing {
+		desc := "share"
+		if s.sharedByUser() {
+			desc = "unshare"
+		}
+
+		actions = append(actions, ui.Action{Key: keys.Bind(desc, keys.Community.Share), Msg: shareMsg{}})
+	}
+
 	if post, ok := s.cursorPost(); ok && s.owns(post) && !post.Deleted() {
 		actions = append(actions, ui.Action{Key: keys.Bind("edit", keys.Community.Edit), Msg: editMsg{}})
 		if !s.deleting {

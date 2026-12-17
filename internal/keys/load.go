@@ -176,7 +176,7 @@ func scopes() []scope {
 		{"navigation", false, Handled()},
 		{"community list", false, []*Action{m.Copy, m.Author, m.NewPost, c.Filter, c.Refresh, c.Cancel}},
 		{"community post", false, []*Action{m.Links, m.NextReply, m.PreviousReply, m.Copy, m.Author, c.Refresh,
-			m.Reply, m.Edit, m.Delete, n.Back, c.Cancel, m.Root}},
+			m.Reply, m.Edit, m.Delete, m.Share, n.Back, c.Cancel, m.Root}},
 		{"community links", false, []*Action{m.Copy, c.Cancel}},
 		{"community menu", false, []*Action{m.Preview, m.Attach, m.PasteImage, m.Private, m.Discard, c.Cancel, m.Menu}},
 		{"community preview", false, []*Action{c.Cancel, m.Preview, m.Post}},

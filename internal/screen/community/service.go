@@ -119,6 +119,15 @@ func (s *Service) friends(user *sdk.Authorization) ([]sdk.UserDetails, error) {
 	return network.Friends, nil
 }
 
+// share shares post with the friends of user, or unshares it when shared is false.
+func (s *Service) share(user *sdk.Authorization, post sdk.CommunityPostDescriptor, shared bool) error {
+	if shared {
+		return s.client.ShareCommunityPost(context.Background(), user, post)
+	}
+
+	return s.client.UnshareCommunityPost(context.Background(), user, post)
+}
+
 func (s *Service) delete(user *sdk.Authorization, id sdk.CommunityPostId) error {
 	return s.client.DeleteCommunityPost(context.Background(), user, id)
 }

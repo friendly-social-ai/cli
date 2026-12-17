@@ -147,8 +147,8 @@ var Common = struct {
 
 // Community holds keys of the community screen, with its composer and its menu.
 var Community = struct {
-	NewPost, Reply, Links, Copy, Author, Edit, Delete, NextReply, PreviousReply, Root *Action
-	Menu, Post, Preview, Attach, PasteImage, Private, Discard                         *Action
+	NewPost, Reply, Links, Copy, Author, Edit, Delete, Share, NextReply, PreviousReply, Root *Action
+	Menu, Post, Preview, Attach, PasteImage, Private, Discard                                *Action
 }{
 	NewPost:       define("community", "new_post", "n"),
 	Reply:         define("community", "reply", "r"),
@@ -157,6 +157,7 @@ var Community = struct {
 	Author:        define("community", "author", "@"),
 	Edit:          define("community", "edit", "e"),
 	Delete:        define("community", "delete", "d"),
+	Share:         define("community", "share", "s"),
 	NextReply:     define("community", "next_reply", "J"),
 	PreviousReply: define("community", "previous_reply", "K"),
 	Root:          define("community", "root", "H"),

@@ -65,6 +65,7 @@ screen, or a screen key that a navigation key would take first. Nothing from the
 | | `author` | `@` |
 | | `edit` | `e` |
 | | `delete` | `d` |
+| | `share` | `s` |
 | | `next_reply` | `J` |
 | | `previous_reply` | `K` |
 | | `root` | `H` |

@@ -54,6 +54,7 @@ type (
 	rootMsg            struct{}
 	editMsg            struct{}
 	deleteMsg          struct{}
+	shareMsg           struct{}
 	composeMsg         struct{}
 	closeMsg           struct{}
 	previewMsg         struct{}
@@ -105,6 +106,8 @@ type (
 		id  sdk.CommunityPostId
 		err error
 	}
+	// sharedMsg reports that sharing or unsharing finished, or failed with err.
+	sharedMsg struct{ err error }
 	// attachedMsg reports the upload of image n of the draft. prompt marks an upload started from the path prompt.
 	attachedMsg struct {
 		n      int
@@ -210,7 +213,9 @@ type Screen struct {
 
 	confirmDelete bool
 	// deleting hides delete while a delete runs
-	deleting    bool
+	deleting bool
+	// sharing hides share while a share or unshare runs
+	sharing     bool
 	loadingMore bool
 	attaching   bool
 	picking     bool
@@ -382,6 +387,18 @@ func (s Screen) threadEnd() bool {
 func (s Screen) delete(id sdk.CommunityPostId) tea.Cmd {
 	return s.request("deleting", func() (tea.Msg, error) {
 		return deletedMsg{id: id, err: s.service.delete(s.user, id)}, nil
+	})
+}
+
+// share shares post, or unshares it when shared is false.
+func (s Screen) share(post sdk.CommunityPostDescriptor, shared bool) tea.Cmd {
+	status := "sharing"
+	if !shared {
+		status = "unsharing"
+	}
+
+	return s.request(status, func() (tea.Msg, error) {
+		return sharedMsg{err: s.service.share(s.user, post, shared)}, nil
 	})
 }
 
@@ -973,6 +990,21 @@ func (s Screen) owns(post sdk.CommunityPost) bool {
 	return s.user != nil && post.Owner != nil && post.Owner.Id == s.user.Id
 }
 
+// shareable reports whether the user can share the opened post. As on the web, the user can share only a public
+// top-level post of someone else. Upstream is nil until the details arrive, so shareable is false until then.
+func (s Screen) shareable() bool {
+	post := s.details.Post
+	top := s.details.Upstream != nil && len(s.details.Upstream) == 0
+	return top && !post.Deleted() && !post.Private && !s.owns(post)
+}
+
+// sharedByUser reports whether the user shared the opened post.
+func (s Screen) sharedByUser() bool {
+	return s.user != nil && slices.ContainsFunc(s.details.Post.SharedBy, func(sharer sdk.UserDetails) bool {
+		return sharer.Id == s.user.Id
+	})
+}
+
 func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case ui.ActionMsg:
@@ -1255,6 +1287,9 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 
 		s.confirmDelete = true
 		return s, nil
+	case shareMsg:
+		s.sharing = true
+		return s, s.share(s.details.Post.Descriptor(), !s.sharedByUser())
 	case attachMsg:
 		s.attaching = true
 		prompt := s.content.prompt.Raw()
@@ -1465,6 +1500,14 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 
 		model, back := s.Update(backMsg{})
 		return model, tea.Batch(back, model.(Screen).loadList(nil))
+	case sharedMsg:
+		s.sharing = false
+		if msg.err != nil {
+			s.content.status.Set(ui.DangerStyle.Render(screen.ErrorText(msg.err)))
+			return s, nil
+		}
+
+		return s, s.reload()
 	case failedMsg:
 		s.loadingMore = false
 		s.confirmDelete = false
