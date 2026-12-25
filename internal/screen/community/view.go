@@ -210,6 +210,10 @@ func (s Screen) actions() []ui.Action {
 		return actions
 	}
 
+	if s.reactTo != nil {
+		return s.reactions()
+	}
+
 	if s.confirmDelete {
 		return []ui.Action{
 			{Key: keys.Bind("delete", keys.Community.Delete), Msg: deleteMsg{}},
@@ -322,6 +326,27 @@ func (s Screen) threadActions() []ui.Action {
 	return append(actions, ui.Action{Key: keys.Bind("refresh", keys.Common.Refresh), Msg: refreshMsg{}})
 }
 
+// emojis are the quick replies the web offers, in its order. reactionKeys pick them.
+var emojis = []string{"❤️", "🔥", "👍", "🤝", "😁", "🎉", "🤯", "👀", "🥰", "🥺", "😭", "😇", "💯", "✅", "🫡"}
+
+const reactionKeys = "123456789abcdef"
+
+// reactions builds a key for each quick reply, or the keys that confirm the picked one when it starts a new thread.
+func (s Screen) reactions() []ui.Action {
+	cancel := ui.Action{Key: keys.Bind("cancel", keys.Common.Cancel), Msg: cancelReactMsg{}}
+	if s.reaction != "" {
+		return []ui.Action{{Key: keys.Bind("send", keys.Common.Confirm), Msg: reactWithMsg{emoji: s.reaction}}, cancel}
+	}
+
+	var actions []ui.Action
+	for i, emoji := range emojis {
+		k := reactionKeys[i : i+1]
+		actions = append(actions, ui.Action{Key: key.NewBinding(key.WithKeys(k), key.WithHelp(k, emoji)), Msg: reactWithMsg{emoji: emoji}})
+	}
+
+	return append(actions, cancel)
+}
+
 // postActions builds keys that work on any selected post.
 func (s Screen) postActions(post sdk.CommunityPost) []ui.Action {
 	if post.Deleted() {
@@ -329,6 +354,11 @@ func (s Screen) postActions(post sdk.CommunityPost) []ui.Action {
 	}
 
 	var actions []ui.Action
+	// whether a reply starts a new thread depends on the other replies, so they have to load first
+	if s.mode == modeList || s.loaded {
+		actions = append(actions, ui.Action{Key: keys.Bind("react", keys.Community.React), Msg: reactMsg{}})
+	}
+
 	actions = append(actions, ui.Action{Key: keys.Bind("copy text", keys.Community.Copy), Msg: copyMsg{text: postText(post), what: "post"}})
 	if post.Owner != nil && !s.owns(post) {
 		actions = append(actions, ui.Action{Key: keys.Bind("author", keys.Community.Author), Msg: authorMsg{owner: *post.Owner}})
@@ -341,12 +371,17 @@ const newThreadQuestion = "This reply starts a new thread, which can make the co
 
 // Choice reports whether Question is a menu to choose from, not a confirmation.
 func (s Screen) Choice() bool {
-	return s.composing && s.menu
+	return s.reactTo != nil && s.reaction == "" || s.composing && s.menu
 }
 
 // Question returns what the screen asks to confirm, or "".
 func (s Screen) Question() string {
 	switch {
+	case s.reactTo != nil && s.reaction != "":
+		return newThreadQuestion
+	case s.reactTo != nil:
+		author, _ := metaParts(*s.reactTo)
+		return "Reply to " + author + " with"
 	case s.confirmDelete:
 		return "Delete this post?"
 	case s.composing && s.menu:

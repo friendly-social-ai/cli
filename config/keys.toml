@@ -37,6 +37,7 @@ pane_up             = "K"
 [community]
 new_post            = "n"
 reply               = "r"
+react               = "+"
 links               = "o"
 copy                = "y"
 author              = "@"

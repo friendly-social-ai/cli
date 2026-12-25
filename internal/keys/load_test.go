@@ -107,6 +107,7 @@ func TestLoadGivesUpNewerDefaults(t *testing.T) {
 	}{
 		{"palette", "[community]\nreply = \":\"\n", Navigation.Palette, "ctrl+k"},
 		{"both palette keys", "[community]\nreply = \":\"\nedit = \"ctrl+k\"\n", Navigation.Palette, ""},
+		{"react", "[community]\nreply = \"+\"\n", Community.React, ""},
 		{"post", "[common]\nnext_field = \"ctrl+s\"\n", Community.Post, "alt+enter"},
 		{"pane", "[activity]\nread_all = \"J\"\n", Common.PaneDown, ""},
 		{"pane keeps a key of another screen", "[community]\nnext_reply = \"J\"\n", Common.PaneDown, "J"},

@@ -59,6 +59,10 @@ type (
 	deleteMsg       struct{}
 	shareMsg        struct{}
 	composeMsg      struct{}
+	reactMsg        struct{}
+	cancelReactMsg  struct{}
+	// reactWithMsg replies to the post picked by reactMsg with emoji
+	reactWithMsg struct{ emoji string }
 	// newPostMsg opens the composer for a new post from any state
 	newPostMsg         struct{}
 	closeMsg           struct{}
@@ -110,6 +114,11 @@ type (
 		draft  sdk.CommunityPostId
 		edited *sdk.CommunityPostId
 		err    error
+	}
+	// reactedMsg reports that replying with emoji finished, or failed with err.
+	reactedMsg struct {
+		emoji string
+		err   error
 	}
 	// openedMsg reports that an image was opened in the image viewer.
 	openedMsg struct{}
@@ -208,6 +217,10 @@ type Screen struct {
 	confirmDiscard bool
 	// confirmThread asks to send again before a reply starts a new thread
 	confirmThread bool
+	// reactTo is the post that gets a quick reply while the user picks one. reaction is the picked emoji while it waits
+	// for a confirmation.
+	reactTo  *sdk.CommunityPost
+	reaction string
 	// original is the text of the edited post before any change
 	original string
 	// drafts keeps unsent drafts by the post they reply to. A new post has the zero id. drafting is the id of the
@@ -482,6 +495,15 @@ func (s Screen) submit() tea.Cmd {
 	return s.request("replying", func() (tea.Msg, error) {
 		posted, err := s.service.post(s.user, rich, &replyTo, continueThread)
 		return doneMsg{posted: posted, draft: s.drafting, err: err}, nil
+	})
+}
+
+// react sends emoji as a reply to replyTo. A draft in the composer stays.
+func (s Screen) react(emoji string, continueThread bool) tea.Cmd {
+	replyTo := s.replyTo.Descriptor()
+	return s.request("replying", func() (tea.Msg, error) {
+		_, err := s.service.post(s.user, sdk.RichDetails{Markdown: emoji}, &replyTo, continueThread)
+		return reactedMsg{emoji: emoji, err: err}, nil
 	})
 }
 
@@ -1216,6 +1238,10 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			s.confirmThread = false
 		}
 
+		if _, ok := action.(reactWithMsg); !ok {
+			s.reactTo, s.reaction = nil, ""
+		}
+
 		// any key closes the menu, whether it chose something or not
 		s.menu = false
 		if action == nil {
@@ -1413,6 +1439,28 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		}
 
 		return s, s.openComposer()
+	case reactMsg:
+		if post, ok := s.cursorPost(); ok {
+			s.reactTo, s.reaction = &post, ""
+		}
+
+		return s, nil
+	case cancelReactMsg:
+		return s, nil
+	case reactWithMsg:
+		if s.reactTo == nil {
+			return s, nil
+		}
+
+		s.replyTo = *s.reactTo
+		end := s.threadEnd()
+		if end && len(s.replies) == 1 && s.reaction == "" {
+			s.reaction = msg.emoji
+			return s, nil
+		}
+
+		s.reactTo, s.reaction = nil, ""
+		return s, s.react(msg.emoji, end && len(s.replies) == 0)
 	case newPostMsg:
 		var left tea.Cmd
 		if s.mode == modePost {
@@ -1766,6 +1814,14 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 
 		cmd := s.reload()
 		return s, tea.Batch(focus, cmd, s.content.status.Notice(what))
+	case reactedMsg:
+		if msg.err != nil {
+			s.content.status.Set(ui.DangerStyle.Render(screen.ErrorText(msg.err)))
+			return s, nil
+		}
+
+		cmd := s.reload()
+		return s, tea.Batch(cmd, s.content.status.Notice("sent "+msg.emoji))
 	case deletedMsg:
 		s.deleting = false
 		if msg.err != nil {
