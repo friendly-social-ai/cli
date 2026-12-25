@@ -8,6 +8,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"git.getfriend.ly/ai/cli/internal/browser"
 	"git.getfriend.ly/ai/cli/internal/keys"
+	"git.getfriend.ly/ai/cli/internal/person"
 	"git.getfriend.ly/ai/cli/internal/router"
 	"git.getfriend.ly/ai/cli/internal/screen"
 	"git.getfriend.ly/ai/cli/internal/screen/auth"
@@ -45,6 +46,7 @@ type (
 // Screen is a model of user screen, which shows the profile of another user.
 type Screen struct {
 	service *Service
+	faces   *person.Faces
 	user    *sdk.Authorization
 
 	person  sdk.UserDetails
@@ -69,10 +71,11 @@ type Screen struct {
 	height int
 }
 
-// New creates new Screen from Service.
-func New(service *Service) Screen {
+// New creates new Screen from Service, which draws avatars with faces.
+func New(service *Service, faces *person.Faces) Screen {
 	result := Screen{
 		service: service,
+		faces:   faces,
 	}
 
 	result.content.status = ui.NewStatus()
@@ -93,8 +96,8 @@ func (s Screen) actions() []ui.Action {
 	back := ui.Action{Key: keys.Bind("back", keys.Navigation.Back, keys.Common.Cancel), Msg: backMsg{}}
 	if s.confirmRemove {
 		return []ui.Action{
-			{Key: keys.Bind("confirm remove", keys.User.Remove), Msg: removeMsg{}},
-			{Key: keys.Bind("cancel", keys.Common.Cancel), Msg: cancelRemoveMsg{}},
+			{Key: keys.Bind("remove", keys.User.Remove), Msg: removeMsg{}},
+			{Key: keys.Bind("keep", keys.Common.Cancel), Msg: cancelRemoveMsg{}},
 		}
 	}
 
@@ -103,6 +106,11 @@ func (s Screen) actions() []ui.Action {
 	}
 
 	var actions []ui.Action
+	if len(s.posts) > 0 {
+		actions = append(actions, ui.Action{Key: keys.Bind("read", keys.Navigation.Open)})
+	}
+
+	actions = append(actions, back)
 	if !s.sending {
 		switch s.profile.User.Friendship {
 		case sdk.FriendshipFriends:
@@ -119,11 +127,30 @@ func (s Screen) actions() []ui.Action {
 		actions = append(actions, ui.Action{Key: keys.Bind("open social link", keys.User.OpenSocial), Msg: openSocialMsg{}})
 	}
 
-	return append(actions, back)
+	return actions
 }
 
 func (s Screen) Keys() []key.Binding {
 	return ui.Keys(s.actions())
+}
+
+// Question returns what the screen asks to confirm, or "".
+func (s Screen) Question() string {
+	if !s.confirmRemove {
+		return ""
+	}
+
+	return "Remove " + s.person.Nickname.Value() + " from friends?"
+}
+
+// Context names the person, for the help panel title.
+func (s Screen) Context() string {
+	return s.person.Nickname.Value()
+}
+
+// Position returns the selected post, counting from 1, and the number of posts. The footer shows both.
+func (s Screen) Position() (int, int) {
+	return s.content.posts.Cursor() + 1, s.content.posts.Len()
 }
 
 func (s Screen) load() tea.Cmd {
@@ -187,7 +214,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.width, s.height = msg.Width, msg.Height
 		s.content.posts.Set(s.postItems()...)
 		return s, nil
-	case screen.MinuteMsg:
+	case screen.MinuteMsg, screen.FacesMsg:
 		s.content.posts.Set(s.postItems()...)
 		return s, nil
 	case auth.LoginMsg:
@@ -197,7 +224,12 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.setPosts(nil)
 		s.content.status.Set("")
 	case screen.OpenUserMsg:
-		s.person, s.from, s.profile, s.confirmRemove, s.sending = msg.Person, msg.From, nil, false, false
+		// a person opened from the profile of another returns to where that one was opened
+		if msg.From != screen.TypeUser {
+			s.from = msg.From
+		}
+
+		s.person, s.profile, s.confirmRemove, s.sending = msg.Person, nil, false, false
 		s.setPosts(nil)
 		return s, s.load()
 	case loadedMsg:
@@ -301,16 +333,16 @@ func (s *Screen) setPosts(page *sdk.Cursor[sdk.CommunityPost]) {
 	s.content.posts.Reset(s.postItems()...)
 }
 
+// postsWidth returns the width of the posts, in the right pane of a wide screen.
+func (s Screen) postsWidth() int {
+	return ui.ReadingWidth(s.width) + 4
+}
+
 // postItems builds a button for each post. The button opens the post.
 func (s Screen) postItems() []ui.Component {
-	width := 74
-	if s.width > 0 {
-		width = max(s.width-6, 20)
-	}
-
 	items := make([]ui.Component, len(s.posts))
 	for i, post := range s.posts {
-		items[i] = ui.NewButton(community.Preview(post, s.person.Id, width), screen.Send(openPostMsg{index: i}))
+		items[i] = ui.NewButton(community.Preview(post, s.person.Id, ui.ReadingWidth(s.width)), screen.Send(openPostMsg{index: i}))
 	}
 
 	return items
@@ -321,60 +353,54 @@ func (s Screen) Status() *ui.Status {
 }
 
 func (s Screen) View() string {
-	if s.profile == nil {
-		return ui.BoldStyle.Render(s.person.Nickname.Value())
+	left, _ := ui.Split(s.width)
+	width := left - 2
+	if left == 0 {
+		width = ui.ReadingWidth(s.width)
 	}
 
-	details := s.profile.User
-	interests := make([]string, len(details.Interests.Value()))
-	for i, interest := range details.Interests.Value() {
-		interests[i] = interest.Value()
+	card := s.card(width)
+	if left == 0 {
+		card = person.Above(card, s.height)
 	}
 
-	common := make([]string, len(s.profile.CommonFriends))
-	for i, friend := range s.profile.CommonFriends {
-		common[i] = friend.Nickname.Value()
-	}
-
-	friendship := map[sdk.Friendship]string{
-		sdk.FriendshipFriends:         "friends",
-		sdk.FriendshipIncomingRequest: "wants to connect with you",
-		sdk.FriendshipOutgoingRequest: "request sent",
-	}[details.Friendship]
-
-	status := ""
-	if details.IsFrozen {
-		status = "frozen, offline for more than a month"
-	}
-
-	view := ui.BoldStyle.Render(details.Nickname.Value()) + "\n" + ui.Fields(
-		"friendship", friendship,
-		"status", status,
-		"description", details.Description.Value(),
-		"interests", strings.Join(interests, ", "),
-		"social link", details.SocialLink.Value(),
-		"common friends", strings.Join(common, ", "))
-	if s.confirmRemove {
-		view += "\n\n" + ui.DangerStyle.Render("Remove "+details.Nickname.Value()+" from friends? Press "+keys.User.Remove.Key()+" again to confirm.")
-	}
-
-	if details.Friendship == sdk.FriendshipFriends {
-		view += "\n\n" + ui.BoldStyle.Render("posts")
+	card = "  " + strings.ReplaceAll(card, "\n", "\n  ")
+	posts, top := "", 0
+	if s.profile != nil && s.profile.User.Friendship == sdk.FriendshipFriends {
+		posts, top = "  "+ui.BoldStyle.Render("posts")+"\n\n", 2
 		if len(s.posts) == 0 {
-			view += "\n\n" + ui.MutedStyle.Render("no posts yet")
+			posts += "  " + ui.MutedStyle.Render("no posts yet")
 		}
 	}
 
-	// long descriptions wrap to the window instead of running off its edge
-	header := lipgloss.NewStyle().Width(max(s.width, 20)).Render(view)
-	if s.content.posts.Len() == 0 {
-		return header
+	if left == 0 {
+		posts, top = card+"\n\n"+posts, top+lipgloss.Height(card)+1
 	}
 
 	// the posts fill the height left under the profile
-	s.content.posts.SetWidth(s.width)
-	s.content.posts.SetHeight(max(s.height-lipgloss.Height(header)-1, 3))
-	// the list starts below the profile and the blank line after it
-	s.content.posts.SetTop(lipgloss.Height(header) + 1)
-	return lipgloss.JoinVertical(lipgloss.Left, header, "", s.content.posts.View())
+	s.content.posts.SetWidth(s.postsWidth())
+	s.content.posts.SetHeight(max(s.height-top, 3))
+	s.content.posts.SetTop(top)
+	posts += s.content.posts.View()
+	if left == 0 {
+		return posts
+	}
+
+	return ui.Columns(card, posts, left, s.height)
+}
+
+// card renders the profile, or what is known of the person until it loads.
+func (s Screen) card(width int) string {
+	if s.profile == nil {
+		return s.faces.Card(s.person, width)
+	}
+
+	details := s.profile.User
+	friendship := map[sdk.Friendship]string{
+		sdk.FriendshipFriends:         ui.MutedStyle.Render("your friend"),
+		sdk.FriendshipIncomingRequest: ui.AccentStyle.Render("wants to be friends"),
+		sdk.FriendshipOutgoingRequest: ui.MutedStyle.Render("request sent"),
+	}[details.Friendship]
+
+	return s.faces.Card(details, width, friendship, ui.MutedStyle.Render(person.Common(s.profile.CommonFriends)))
 }

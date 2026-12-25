@@ -94,7 +94,7 @@ func run() int {
 		profile.New(profile.NewService(client)),
 		register.New(register.NewService(client)),
 		auth.New(auth.NewService(client)),
-		user.New(user.NewService(client)),
+		user.New(user.NewService(client), faces),
 	}
 
 	wrapper := navigation.NewWrapper(router.NewRouter(screens, faces, settings.Refresh))
