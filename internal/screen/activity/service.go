@@ -38,3 +38,7 @@ func (s *Service) unseen(user *sdk.Authorization) (bool, error) {
 func (s *Service) acknowledge(user *sdk.Authorization) error {
 	return s.client.AcknowledgeUnreadActivity(context.Background(), user)
 }
+
+func (s *Service) details(user *sdk.Authorization, post sdk.CommunityPostDescriptor) (*sdk.CommunityPostDetails, error) {
+	return s.client.GetCommunityPost(context.Background(), user, post)
+}

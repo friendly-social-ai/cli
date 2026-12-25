@@ -2,10 +2,14 @@ package activity
 
 import (
 	"log/slog"
+	"slices"
+	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"git.getfriend.ly/ai/cli/internal/keys"
+	"git.getfriend.ly/ai/cli/internal/person"
 	"git.getfriend.ly/ai/cli/internal/router"
 	"git.getfriend.ly/ai/cli/internal/screen"
 	"git.getfriend.ly/ai/cli/internal/screen/auth"
@@ -36,17 +40,28 @@ type (
 		page   *sdk.Cursor[sdk.Activity]
 		unseen bool
 	}
+	// restedMsg reports that the cursor rested on an activity about post
+	restedMsg struct{ post sdk.CommunityPost }
+	// threadMsg carries the thread around the post of an activity, for the pane beside the list
+	threadMsg struct{ details *sdk.CommunityPostDetails }
 )
 
 // Screen is a model of activity screen, which lists replies to user's posts and to threads user subscribes to. It
 // also lists friend requests.
 type Screen struct {
-	service *Service
-	user    *sdk.Authorization
+	service  *Service
+	faces    *person.Faces
+	markdown *ui.Markdown
+	user     *sdk.Authorization
 
+	// activities lists the ones that arrived unread, then the rest. unread is the number of the first group. An
+	// activity keeps its place after the user reads it, until the next refresh, so nothing moves under the cursor.
 	activities  []sdk.Activity
+	unread      int
 	next        *sdk.CursorId
 	loadingMore bool
+	// threads holds the loaded threads by their post, until the next refresh
+	threads map[sdk.CommunityPostId]*sdk.CommunityPostDetails
 
 	// shown tells that the screen is the current one. unseen tells that an unread activity arrived since the last
 	// acknowledge. The tab shows it as a dot.
@@ -56,20 +71,25 @@ type Screen struct {
 	content struct {
 		status *ui.Status
 		list   *ui.List
+		pane   *ui.Pane
 	}
 
 	width  int
 	height int
 }
 
-// New creates new Screen from Service.
-func New(service *Service) Screen {
+// New creates new Screen from Service, which draws avatars with faces.
+func New(service *Service, faces *person.Faces) Screen {
 	result := Screen{
-		service: service,
+		service:  service,
+		faces:    faces,
+		markdown: ui.NewMarkdown(),
+		threads:  make(map[sdk.CommunityPostId]*sdk.CommunityPostDetails),
 	}
 
 	result.content.status = ui.NewStatus()
 	result.content.list = ui.NewList()
+	result.content.pane = ui.NewPane()
 	result.content.list.SetGap(1)
 
 	return result
@@ -207,20 +227,31 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		s.width = msg.Width
 		s.height = msg.Height
-		s.content.list.Set(s.items()...)
-		return s, nil
+		s.refresh()
+		return s, s.peek()
 	case auth.LoginMsg:
 		s.user = msg.User
 		return s, s.load(nil)
 	case auth.LogoutMsg:
-		s.user, s.activities, s.next, s.unseen = nil, nil, nil, false
+		s.user, s.activities, s.unread, s.next, s.unseen = nil, nil, 0, nil, false
+		clear(s.threads)
 		s.content.status.Set("")
 		s.content.list.Reset(s.items()...)
 		return s, nil
 	case refreshMsg:
 		return s, s.load(nil)
-	case screen.MinuteMsg:
-		s.content.list.Set(s.items()...)
+	case restedMsg:
+		if i := s.content.list.Cursor(); s.user == nil || i >= len(s.activities) || s.activities[i].Post == nil ||
+			target(s.activities[i]).Id != msg.post.Id {
+			return s, nil
+		}
+
+		return s, s.loadThread(msg.post)
+	case threadMsg:
+		s.threads[msg.details.Post.Id] = msg.details
+		return s, nil
+	case screen.MinuteMsg, screen.FacesMsg:
+		s.refresh()
 		return s, nil
 	case screen.PollMsg:
 		return s, s.poll()
@@ -260,16 +291,17 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 
 		if len(fresh) == 0 {
 			if changed {
-				s.content.list.Set(s.items()...)
+				s.refresh()
 			}
 
 			return s, cmd
 		}
 
-		cursor, offset := s.content.list.Position()
+		cursor, scroll := s.content.list.Position()
 		s.activities = append(fresh, s.activities...)
-		s.content.list.Set(s.items()...)
-		s.content.list.SetPosition(cursor+len(fresh), offset)
+		s.unread += len(fresh)
+		s.refresh()
+		s.content.list.SetPosition(cursor+len(fresh), scroll)
 		return s, cmd
 	case moreMsg:
 		if s.loadingMore || s.next == nil {
@@ -289,11 +321,16 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		if msg.append {
 			s.activities = append(s.activities, msg.page.Data...)
-			s.content.list.Set(s.items()...)
+			s.refresh()
 		} else {
-			s.activities = msg.page.Data
-			s.content.list.Reset(s.items()...)
-			cmd = s.notice(msg.unseen)
+			read := func(activity sdk.Activity) bool { return activity.IsRead }
+			unread := slices.DeleteFunc(slices.Clone(msg.page.Data), read)
+			earlier := slices.DeleteFunc(slices.Clone(msg.page.Data), func(activity sdk.Activity) bool { return !read(activity) })
+			s.activities, s.unread = append(unread, earlier...), len(unread)
+			s.content.list.Reset()
+			s.refresh()
+			clear(s.threads)
+			cmd = tea.Batch(s.notice(msg.unseen), s.peek())
 		}
 
 		s.content.status.Set("")
@@ -307,13 +344,13 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			}
 		}
 
-		return s, nil
+		return s, s.peek()
 	case readAllMsg:
 		for i := range s.activities {
 			s.activities[i].IsRead = true
 		}
 
-		s.content.list.Set(s.items()...)
+		s.refresh()
 		user := s.user
 		// failed reads are ignored, as when opening one
 		return s, func() tea.Msg {
@@ -322,31 +359,25 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		}
 	case openMsg:
 		activity := &s.activities[msg.index]
-		var target screen.Type
+		var to screen.Type
 		var open tea.Msg
 		if activity.From != nil {
 			// a friend request opens the profile of its sender, like the web
-			target, open = screen.TypeUser, screen.OpenUserMsg{Person: *activity.From, From: screen.TypeActivity}
+			to, open = screen.TypeUser, screen.OpenUserMsg{Person: *activity.From, From: screen.TypeActivity}
 		} else {
-			// new replies under a post open at their common denominator, like the web
-			post := *activity.Post
-			if activity.CommonDenominator != nil {
-				post = *activity.CommonDenominator
-			}
-
-			target, open = screen.TypeCommunity, community.OpenMsg{Post: post, From: screen.TypeActivity}
+			to, open = screen.TypeCommunity, community.OpenMsg{Post: target(*activity), From: screen.TypeActivity}
 		}
 
 		// the target opens before the screen changes, so its previous view never shows
 		cmds := []tea.Cmd{tea.Sequence(
-			screen.Send(router.TargetMsg{Type: target, Inner: open}),
-			screen.Send(screen.ChangeMsg{NewType: target}),
+			screen.Send(router.TargetMsg{Type: to, Inner: open}),
+			screen.Send(screen.ChangeMsg{NewType: to}),
 		)}
 
 		// like the web, opening marks it read right away, and a failed read is ignored like a missed notification
 		if !activity.IsRead {
 			activity.IsRead = true
-			s.content.list.Set(s.items()...)
+			s.refresh()
 			user, id := s.user, activity.Id
 			cmds = append(cmds, func() tea.Msg {
 				_ = s.service.read(user, id)
@@ -358,6 +389,9 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	}
 
 	_, cmd := s.content.list.Update(msg)
+	if ui.Moves(msg) {
+		cmd = tea.Batch(cmd, s.peek())
+	}
 
 	// load the next page when the cursor gets close to the end, or the wheel scrolls the end on screen
 	if ui.Moves(msg) && (s.content.list.Cursor() >= s.content.list.Len()-3 || s.content.list.AtEnd()) {
@@ -368,55 +402,164 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	return s, cmd
 }
 
-// items builds list of activities, unread ones marked with a trailing dot.
-func (s Screen) items() []ui.Component {
-	width := 74
-	if s.width > 0 {
-		width = max(s.width-6, 20)
+// target returns the post that activity opens. New replies under a post open at their common denominator, like the web.
+func target(activity sdk.Activity) sdk.CommunityPost {
+	if activity.CommonDenominator != nil {
+		return *activity.CommonDenominator
 	}
 
+	return *activity.Post
+}
+
+// peek loads the thread around the selected activity on a wide screen, once the cursor rests on it.
+func (s Screen) peek() tea.Cmd {
+	left, _ := ui.Split(s.width)
+	i := s.content.list.Cursor()
+	if left == 0 || i >= len(s.activities) || s.activities[i].Post == nil {
+		return nil
+	}
+
+	post := target(s.activities[i])
+	if _, ok := s.threads[post.Id]; ok {
+		return nil
+	}
+
+	return tea.Tick(screen.RestTime, func(time.Time) tea.Msg {
+		return router.TargetMsg{Type: screen.TypeActivity, Inner: restedMsg{post: post}}
+	})
+}
+
+// loadThread loads the thread around post. On failure it only logs the error, and the post shows alone. Loading it
+// doesn't mark anything read.
+func (s Screen) loadThread(post sdk.CommunityPost) tea.Cmd {
+	user := s.user
+	return func() tea.Msg {
+		details, err := s.service.details(user, post.Descriptor())
+		if err != nil {
+			slog.Error("failed to preview thread", "err", err)
+			return nil
+		}
+
+		return router.TargetMsg{Type: screen.TypeActivity, Inner: threadMsg{details: details}}
+	}
+}
+
+// day names the group of an activity that isn't new, like the web.
+func day(t time.Time) string {
+	now := time.Now()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	switch {
+	case !t.Before(today):
+		return "today"
+	case !t.Before(today.AddDate(0, 0, -1)):
+		return "yesterday"
+	}
+
+	return "older"
+}
+
+// refresh rebuilds the list with a heading over the new activities and one over each day of the others.
+func (s Screen) refresh() {
+	headings := make(map[int]string)
+	if s.unread > 0 {
+		headings[0] = ui.AccentStyle.Render("new")
+	}
+
+	last := ""
+	for i := s.unread; i < len(s.activities); i++ {
+		if name := day(s.activities[i].Instant); name != last {
+			headings[i], last = ui.MutedStyle.Render(name), name
+		}
+	}
+
+	s.content.list.SetHeadings(headings)
+	s.content.list.Set(s.items()...)
+}
+
+// items builds list of activities, unread ones marked with a dot.
+func (s Screen) items() []ui.Component {
+	width := ui.ListWidth(s.width) - person.Gutter
 	items := make([]ui.Component, len(s.activities))
 	for i, activity := range s.activities {
-		var title string
-		switch {
-		case activity.Type == "new_request" && activity.From != nil:
-			nickname := ui.BoldStyle.Render(activity.From.Nickname.Value()) + ui.Frozen(activity.From.IsFrozen)
-			title = "New friend request from " + nickname
-			if activity.IsMutual {
-				title = nickname + " is your friend now"
-			}
-		case activity.Type == "new_reply" && activity.Post != nil && activity.Post.Owner != nil:
-			title = "Reply from " + ui.BoldStyle.Render(activity.Post.Owner.Nickname.Value()) + ui.Frozen(activity.Post.Owner.IsFrozen)
-		case activity.Type == "mention" && activity.Post != nil && activity.Post.Owner != nil:
-			title = "Mention from "
-			if activity.Post.Private {
-				title = "Private mention from "
-			}
-
-			title += ui.BoldStyle.Render(activity.Post.Owner.Nickname.Value()) + ui.Frozen(activity.Post.Owner.IsFrozen)
-		case activity.Type == "indirect_replies" && activity.Post != nil:
-			title = "New replies"
-		default:
+		who, what := describe(activity)
+		if what == "" {
 			items[i] = ui.NewLabel(ui.MutedStyle.Render("unsupported activity"))
 			continue
 		}
 
-		title += ui.MutedStyle.Render(" · " + community.Ago(activity.Instant))
-		if activity.IsRead {
-			title = ansi.Truncate(title, width, "…")
-		} else {
-			title = ansi.Truncate(title, width-2, "…") + ui.AccentStyle.Render(" ●")
+		title := what
+		if activity.Type != "indirect_replies" {
+			title = ui.BoldStyle.Render(who.Nickname.Value()) + ui.Frozen(who.IsFrozen) + " " + what
 		}
 
-		// a friend request has no post, so it takes one line, like the web
+		if !activity.IsRead {
+			title += ui.AccentStyle.Render(" ●")
+		}
+
+		title = ui.Spread(title, ui.MutedStyle.Render(community.Age(activity.Instant)), width)
+
+		// a friend request has no post, so it shows what they write about themselves
 		if activity.From == nil {
-			title += "\n" + ansi.Truncate(community.FirstLine(*activity.Post), width, "…")
+			title += "\n" + ui.MutedStyle.Render(ansi.Truncate(community.FirstLine(*activity.Post), width, "…"))
+		} else {
+			about, _, _ := strings.Cut(activity.From.Description.Value(), "\n")
+			title += "\n" + ui.MutedStyle.Render(ansi.Truncate(ui.Emojize(about), width, "…"))
 		}
 
-		items[i] = ui.NewButton(title, screen.Send(openMsg{index: i}))
+		items[i] = ui.NewButton(s.faces.Beside(who, title), screen.Send(openMsg{index: i}))
 	}
 
 	return items
+}
+
+// describe returns who caused activity and what they did. what is empty for an activity the app doesn't know. who is
+// nil when the author of a post deleted it.
+func describe(activity sdk.Activity) (who *sdk.UserDetails, what string) {
+	if activity.Post != nil {
+		who = activity.Post.Owner
+	}
+
+	switch {
+	case activity.Type == "new_request" && activity.From != nil:
+		if activity.IsMutual {
+			return activity.From, "is your friend now"
+		}
+
+		return activity.From, "wants to be friends"
+	case activity.Type == "new_reply" && who != nil:
+		return who, "replied"
+	case activity.Type == "mention" && who != nil:
+		if activity.Post.Private {
+			return who, "mentioned you privately"
+		}
+
+		return who, "mentioned you"
+	case activity.Type == "indirect_replies" && activity.Post != nil:
+		return who, "new replies in a thread"
+	}
+
+	return nil, ""
+}
+
+// reading renders the selected activity in full, for the pane beside the list.
+func (s Screen) reading() string {
+	i := s.content.list.Cursor()
+	if i >= len(s.activities) {
+		return ""
+	}
+
+	width := ui.ReadingWidth(s.width)
+	activity := s.activities[i]
+	view := ""
+	switch {
+	case activity.From != nil:
+		view = s.faces.Card(*activity.From, width)
+	case activity.Post != nil:
+		post := target(activity)
+		view = community.Reading(s.faces, s.markdown, post, s.threads[post.Id], width)
+	}
+
+	return s.content.pane.View(activity.Id, "  "+strings.ReplaceAll(view, "\n", "\n  "), s.height)
 }
 
 func (s Screen) View() string {
@@ -425,9 +568,17 @@ func (s Screen) View() string {
 		return ui.MutedStyle.Render("log in to see activity")
 	case len(s.activities) == 0 && s.content.status.Value() == "":
 		return ui.Empty(s.width, s.height, "no activity yet", keys.Common.Refresh.Key(), "to refresh")
+	case len(s.activities) == 0:
+		return ""
 	}
 
 	s.content.list.SetHeight(s.height)
-	s.content.list.SetWidth(s.width)
-	return s.content.list.View()
+	left, _ := ui.Split(s.width)
+	if left == 0 {
+		s.content.list.SetWidth(s.width)
+		return s.content.list.View()
+	}
+
+	s.content.list.SetWidth(left)
+	return ui.Columns(s.content.list.View(), s.reading(), left, s.height)
 }
