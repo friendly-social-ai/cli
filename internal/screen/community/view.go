@@ -948,11 +948,17 @@ func (s Screen) postBody(post sdk.CommunityPost, width int) string {
 // body renders post text as markdown wrapped to width and draws its images and display math in place.
 func (s Screen) body(text string, width int) string {
 	return renderBody(s.markdown, text, width, func(m medium, src string) string {
-		if m.math {
-			return s.math(m.key, src, width)
+		if !m.math {
+			return s.pictures.image(m.key, s.mediaWidth(), s.imageRows())
 		}
 
-		return s.picture(m.key)
+		// math shows as text until it is drawn
+		drawing, ok := s.pictures.math(m.key, width)
+		if !ok {
+			return s.markdown.Render(src, width)
+		}
+
+		return drawing
 	})
 }
 
@@ -1052,47 +1058,6 @@ func media(text string) []medium {
 // mathKey returns the key of display math in pictures, apart from image URLs.
 func mathKey(tex string) string {
 	return "math:" + strings.TrimSpace(tex)
-}
-
-// math draws display math src centered, as the web does. It shows src rendered as markdown until the image is ready,
-// or when it can't be drawn.
-func (s Screen) math(key, src string, width int) string {
-	p, ok := s.pictures[key]
-	if !ok || p.id == 0 {
-		return s.markdown.Render(src, width)
-	}
-
-	indent := strings.Repeat(" ", max(width-p.cols, 0)/2)
-	return indent + strings.ReplaceAll(ui.Placeholder(p.id, p.cols, p.rows), "\n", "\n"+indent)
-}
-
-// renderedKey returns the key of the half-block drawing of url that fits width x rows cells.
-func renderedKey(url string, width, rows int) string {
-	return fmt.Sprintf("%s@%dx%d", url, width, rows)
-}
-
-func (s Screen) picture(url string) string {
-	p, ok := s.pictures[url]
-	switch {
-	case s.hideImages:
-		return ui.MutedStyle.Render("[image]")
-	case !ok || !p.done:
-		return ui.MutedStyle.Render("[loading image]")
-	case p.img == nil:
-		return ui.MutedStyle.Render("[image unavailable]")
-	case p.id != 0:
-		return ui.Placeholder(p.id, p.cols, p.rows)
-	}
-
-	rows := s.imageRows()
-	key := renderedKey(url, s.mediaWidth(), rows)
-	if drawing, ok := s.rendered[key]; ok {
-		return drawing
-	}
-
-	drawing := ui.RenderImage(p.img, s.mediaWidth(), rows)
-	s.rendered[key] = drawing
-	return drawing
 }
 
 // composer renders the text field docked under the thread, and the path prompt or the menu below it.

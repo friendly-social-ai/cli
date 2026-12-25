@@ -1,9 +1,7 @@
 package community
 
 import (
-	"context"
 	"fmt"
-	"image"
 	"log/slog"
 	"os"
 	"regexp"
@@ -25,9 +23,6 @@ import (
 	"git.getfriend.ly/ai/cli/internal/ui"
 	sdk "git.getfriend.ly/ai/golang-sdk"
 )
-
-// maxDownloads is the number of post images that load at once.
-const maxDownloads = 4
 
 type mode int
 
@@ -140,16 +135,6 @@ type (
 		err    error
 		prompt bool
 	}
-	imageMsg struct {
-		url        string
-		img        image.Image
-		math       bool
-		id         uint32
-		cols, rows int
-		upload     string
-		// drawing is the half-block drawing of img when there are no terminal graphics, kept in rendered under key
-		drawing, key string
-	}
 	failedMsg struct{ err error }
 	// friendsMsg carries the friends of user
 	friendsMsg struct {
@@ -157,17 +142,6 @@ type (
 		friends []sdk.UserDetails
 	}
 )
-
-// picture is an image or rendered display math of a post. img is nil when the download or render failed. A non-zero
-// id means terminal graphics holds the upload and shows it as a cols x rows placeholder. cancel stops the download.
-type picture struct {
-	cancel     context.CancelFunc
-	img        image.Image
-	math       bool
-	done       bool
-	id         uint32
-	cols, rows int
-}
 
 // postView is an opened post with its replies and list position, kept while the user opens one of its replies or
 // its parent.
@@ -182,12 +156,10 @@ type postView struct {
 // screen shows both, and the thread previews the selected post until the user opens it.
 type Screen struct {
 	service  *Service
-	graphics *ui.Graphics
 	faces    *person.Faces
-	// hideImages shows images as [image] without downloading them
-	hideImages bool
-	markdown   *ui.Markdown
-	user       *sdk.Authorization
+	pictures *pictures
+	markdown *ui.Markdown
+	user     *sdk.Authorization
 	// self is the profile of user, nil until it loads
 	self *sdk.UserDetails
 	mode mode
@@ -206,13 +178,6 @@ type Screen struct {
 	peeked  *sdk.CommunityPostDetails
 	peeks   map[sdk.CommunityPostId]*sdk.CommunityPostDetails
 	peeking map[sdk.CommunityPostId]bool
-
-	// pictures holds post images by URL and display math by mathKey, rendered caches half-block drawings of images by
-	// URL and size.
-	pictures map[string]*picture
-	rendered map[string]string
-	// slots is full while maxDownloads images load
-	slots chan struct{}
 
 	// composing shows the text field above the list. editing is the post it edits, nil for a new post or reply.
 	// replyTo is the post a reply goes to in post mode.
@@ -305,20 +270,16 @@ type Screen struct {
 // otherwise. With hideImages it shows no images. It draws avatars with faces. The composer indents by indent spaces.
 func New(service *Service, graphics *ui.Graphics, faces *person.Faces, hideImages bool, indent int) Screen {
 	result := Screen{
-		service:    service,
-		graphics:   graphics,
-		faces:      faces,
-		hideImages: hideImages,
-		markdown:   ui.NewMarkdown(),
-		pictures:   make(map[string]*picture),
-		rendered:   make(map[string]string),
-		slots:      make(chan struct{}, maxDownloads),
-		images:     make(map[int]string),
-		mentions:   make(map[string]sdk.UserDetails),
-		drafts:     make(map[sdk.CommunityPostId]sdk.RichDetails),
-		peeks:      make(map[sdk.CommunityPostId]*sdk.CommunityPostDetails),
-		peeking:    make(map[sdk.CommunityPostId]bool),
-		attachDir:  "~/",
+		service:   service,
+		faces:     faces,
+		pictures:  newPictures(service, graphics, hideImages),
+		markdown:  ui.NewMarkdown(),
+		images:    make(map[int]string),
+		mentions:  make(map[string]sdk.UserDetails),
+		drafts:    make(map[sdk.CommunityPostId]sdk.RichDetails),
+		peeks:     make(map[sdk.CommunityPostId]*sdk.CommunityPostDetails),
+		peeking:   make(map[sdk.CommunityPostId]bool),
+		attachDir: "~/",
 	}
 
 	result.content.status = ui.NewStatus()
@@ -852,133 +813,19 @@ func (s Screen) loadPictures() tea.Cmd {
 	return s.loadMedia(s.threadMedia())
 }
 
-// loadMedia downloads images and renders display math, skipping the ones loaded already. Math needs terminal graphics,
-// since half-blocks are too coarse for it, and shows as text without them. Images load from the top, maxDownloads at a
-// time, since a thread can have hundreds of large ones.
+// loadMedia loads images and display math at the size the screen has room for.
 func (s Screen) loadMedia(found []medium) tea.Cmd {
-	if s.hideImages {
-		return nil
-	}
-
-	var cmds []tea.Cmd
-	var queues [maxDownloads][]tea.Cmd
-	images := 0
-	for _, m := range found {
-		if _, ok := s.pictures[m.key]; ok || m.math && s.graphics == nil {
-			continue
-		}
-
-		ctx, cancel := context.WithCancel(context.Background())
-		s.pictures[m.key] = &picture{cancel: cancel}
-		width, rows := s.mediaWidth(), s.imageRows()
-		load := func() tea.Msg {
-			defer cancel()
-			msg := imageMsg{url: m.key, math: m.math}
-			if m.math {
-				var err error
-				if msg.img, err = ui.RenderMath(m.tex); err != nil {
-					slog.Warn("math", "err", err)
-				}
-			} else {
-				select {
-				case s.slots <- struct{}{}:
-					defer func() { <-s.slots }()
-				case <-ctx.Done():
-				}
-
-				msg.img, _ = s.service.image(ctx, m.key)
-				// the user left, and may have come back and started it again
-				if ctx.Err() != nil {
-					return nil
-				}
-			}
-
-			// draw or upload the image here, off the update loop, since both take milliseconds
-			switch {
-			case msg.img != nil && s.graphics != nil:
-				msg.cols, msg.rows = cells(msg.img, m.math, width, rows)
-				msg.id, msg.upload, _ = s.graphics.Upload(msg.img, msg.cols, msg.rows)
-				// the terminal has the pixels now, and resizing needs only the size
-				if msg.id != 0 {
-					msg.img = msg.img.Bounds()
-				}
-			case msg.img != nil:
-				msg.img = ui.Thumbnail(msg.img)
-				msg.drawing, msg.key = ui.RenderImage(msg.img, width, rows), renderedKey(m.key, width, rows)
-			}
-
-			return router.TargetMsg{Type: screen.TypeCommunity, Inner: msg}
-		}
-
-		if m.math {
-			cmds = append(cmds, load)
-			continue
-		}
-
-		queues[images%maxDownloads] = append(queues[images%maxDownloads], load)
-		images++
-	}
-
-	for _, queue := range queues {
-		cmds = append(cmds, tea.Sequence(queue...))
-	}
-
-	return tea.Batch(cmds...)
+	return s.pictures.load(found, s.mediaWidth(), s.imageRows())
 }
 
-// cells returns the size in cells of a picture on a screen width cells wide. Math keeps the size of the text around
-// it, and an image fills the width up to rows.
-func cells(img image.Image, math bool, width, rows int) (int, int) {
-	if math {
-		return ui.MathCells(img, width)
-	}
-
-	return ui.Fit(img, width, rows)
+// dropPictures forgets pictures the thread doesn't use. It returns the sequence that frees them, for tea.Raw.
+func (s Screen) dropPictures() string {
+	return s.pictures.keep(s.threadMedia())
 }
 
 // imageRows returns the most rows an image takes, half of the screen.
 func (s Screen) imageRows() int {
 	return max(s.height/2, 4)
-}
-
-// place resizes uploaded picture to fit the current screen size. It returns the sequence for tea.Raw.
-func (s Screen) place(p *picture) string {
-	if p.id == 0 {
-		return ""
-	}
-
-	cols, rows := cells(p.img, p.math, s.mediaWidth(), s.imageRows())
-	if cols == p.cols && rows == p.rows {
-		return ""
-	}
-
-	p.cols, p.rows = cols, rows
-	return s.graphics.Place(p.id, cols, rows)
-}
-
-// dropPictures forgets pictures the thread doesn't use and stops their downloads. It returns the sequence that frees
-// their uploads, for tea.Raw.
-func (s Screen) dropPictures() string {
-	keep := make(map[string]bool)
-	for _, m := range s.threadMedia() {
-		keep[m.key] = true
-	}
-
-	var freed strings.Builder
-	for url, p := range s.pictures {
-		if keep[url] {
-			continue
-		}
-
-		p.cancel()
-		if p.id != 0 {
-			freed.WriteString(s.graphics.Delete(p.id))
-		}
-		delete(s.pictures, url)
-	}
-
-	clear(s.rendered)
-	return freed.String()
 }
 
 // raw returns command writing seq to the terminal, nil when there is nothing to write.
@@ -1448,14 +1295,9 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.width = msg.Width
 		s.height = msg.Height
 		peek := s.peek()
-		var placed strings.Builder
-		for _, p := range s.pictures {
-			placed.WriteString(s.place(p))
-		}
-
-		// drawn after the pictures have their new size
+		placed := s.pictures.resize(s.mediaWidth(), s.imageRows())
 		s.refresh()
-		return s, tea.Batch(raw(placed.String()), peek)
+		return s, tea.Batch(raw(placed), peek)
 	case auth.LogoutMsg:
 		var sending tea.Cmd
 		if s.user != nil {
@@ -2016,25 +1858,13 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.selectPending()
 		return s, s.loadPictures()
 	case imageMsg:
-		// drop uploads of pictures that were left before downloading or got downloaded twice
-		if p, ok := s.pictures[msg.url]; !ok || p.done {
-			if msg.id != 0 {
-				return s, raw(s.graphics.Delete(msg.id))
-			}
-
-			return s, nil
+		seq, ok := s.pictures.put(msg, s.mediaWidth(), s.imageRows())
+		if ok {
+			// rebuild items so the thread shows the picture
+			s.content.thread.Set(s.threadItems()...)
 		}
 
-		p := s.pictures[msg.url]
-		p.img, p.math, p.done, p.id, p.cols, p.rows = msg.img, msg.math, true, msg.id, msg.cols, msg.rows
-		if msg.drawing != "" {
-			s.rendered[msg.key] = msg.drawing
-		}
-
-		// rebuild items so the thread shows the picture at its size
-		placed := s.place(p)
-		s.content.thread.Set(s.threadItems()...)
-		return s, raw(msg.upload + placed)
+		return s, raw(seq)
 	case repliesMsg:
 		s.loadingMore = false
 		// drop replies of a post left before they arrived
