@@ -29,7 +29,7 @@ const (
 )
 
 // mathTimeout is how long MathJax may take for one formula. Long equations take a fraction of a second.
-var mathTimeout = 5 * time.Second
+var mathTimeout = 2 * time.Second
 
 // mathjaxFiles holds MathJax bundled by gen_mathjax.go and the glyph ranges of its font, gzipped. MathJax reads LaTeX
 // math like KaTeX on the web, and its New Computer Modern font copies the Computer Modern of KaTeX's fonts.

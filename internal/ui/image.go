@@ -15,9 +15,9 @@ import (
 	"golang.org/x/image/draw"
 )
 
-// maxImagePixels limits the size of a decoded image, enough for a 48 megapixel photo. A small file can hold a huge
+// maxImagePixels limits the size of a decoded image, enough for a 24 megapixel photo. A small file can hold a huge
 // image, and a pixel takes up to 4 bytes in memory, or 8 with 16-bit colors.
-const maxImagePixels = 50_000_000
+const maxImagePixels = 25_000_000
 
 // decoding lets one image decode at a time, so a post with many large ones doesn't hold them all in memory.
 var decoding sync.Mutex
@@ -111,11 +111,18 @@ func average(img image.Image, bounds image.Rectangle, x, y, w, h int) (uint8, ui
 	y0 := bounds.Min.Y + y*bounds.Dy()/h
 	y1 := max(bounds.Min.Y+(y+1)*bounds.Dy()/h, y0+1)
 
+	// At allocates for each pixel, which doubles the memory of a large image. The images of the standard library also
+	// have RGBA64At, which doesn't.
+	at := func(x, y int) color.RGBA64 { return color.RGBA64Model.Convert(img.At(x, y)).(color.RGBA64) }
+	if img, ok := img.(image.RGBA64Image); ok {
+		at = img.RGBA64At
+	}
+
 	var r, g, b, a, n uint64
 	for py := y0; py < y1; py++ {
 		for px := x0; px < x1; px++ {
-			pr, pg, pb, pa := img.At(px, py).RGBA()
-			r, g, b, a, n = r+uint64(pr), g+uint64(pg), b+uint64(pb), a+uint64(pa), n+1
+			c := at(px, py)
+			r, g, b, a, n = r+uint64(c.R), g+uint64(c.G), b+uint64(c.B), a+uint64(c.A), n+1
 		}
 	}
 
