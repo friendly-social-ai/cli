@@ -367,7 +367,12 @@ func (s *Screen) peek() tea.Cmd {
 	}
 
 	if s.peeked != nil && s.peeked.Post.Id == post.Id {
-		return nil
+		if _, ok := s.peeks[post.Id]; ok {
+			return nil
+		}
+
+		// a refresh dropped the preview, so it loads again while the old one shows
+		return s.rest(post.Id)
 	}
 
 	s.peeked = &sdk.CommunityPostDetails{Post: post}
@@ -376,8 +381,13 @@ func (s *Screen) peek() tea.Cmd {
 	}
 
 	s.content.thread.Reset(s.threadItems()...)
+	return s.rest(post.Id)
+}
+
+// rest sends a message when the cursor has been on post for a while.
+func (s Screen) rest(post sdk.CommunityPostId) tea.Cmd {
 	return tea.Tick(screen.RestTime, func(time.Time) tea.Msg {
-		return router.TargetMsg{Type: screen.TypeCommunity, Inner: restedMsg{post: post.Id}}
+		return router.TargetMsg{Type: screen.TypeCommunity, Inner: restedMsg{post: post}}
 	})
 }
 
@@ -577,6 +587,11 @@ func (s Screen) listed() []sdk.CommunityPost {
 	return posts
 }
 
+// postIndex returns the index of the post with id in posts, or -1.
+func postIndex(posts []sdk.CommunityPost, id sdk.CommunityPostId) int {
+	return slices.IndexFunc(posts, func(post sdk.CommunityPost) bool { return post.Id == id })
+}
+
 // indexOfPost returns the list index of post with id, or -1 when it isn't shown.
 func (s Screen) indexOfPost(id sdk.CommunityPostId) int {
 	posts, first := s.shown()
@@ -606,6 +621,58 @@ func (s Screen) cursorPost() (sdk.CommunityPost, bool) {
 	}
 
 	return s.selected()
+}
+
+// merge replaces the start of the feed with its new first page. Older pages stay when they overlap with it. The post
+// under the cursor stays selected, or the pending one gets selected.
+func (s *Screen) merge(page *sdk.Cursor[sdk.CommunityPost]) {
+	listed, cursor := s.listed(), s.content.feed.Cursor()
+	var keep *sdk.CommunityPostId
+	if cursor > 0 && cursor < len(listed) {
+		keep = &listed[cursor].Id
+	}
+
+	if s.mode == modeList && s.pending != nil {
+		keep, s.pending = s.pending, nil
+	}
+
+	s.posts, s.next = join(page, s.posts, s.next)
+	s.fresh = 0
+	if keep == nil {
+		s.content.feed.Reset(s.feedItems()...)
+		return
+	}
+
+	s.content.feed.Set(s.feedItems()...)
+	if i := postIndex(s.listed(), *keep); i >= 0 {
+		_, scroll := s.content.feed.Position()
+		s.content.feed.SetPosition(i, scroll)
+	}
+}
+
+// join returns page followed by the loaded posts after its last one, and the cursor of the page after them. A page
+// that shares no post with loaded replaces it, since posts between the two are missing.
+func join(page *sdk.Cursor[sdk.CommunityPost], loaded []sdk.CommunityPost, next *sdk.CursorId) ([]sdk.CommunityPost, *sdk.CursorId) {
+	paged := make(map[sdk.CommunityPostId]bool, len(page.Data))
+	for _, post := range page.Data {
+		paged[post.Id] = true
+	}
+
+	for _, last := range slices.Backward(page.Data) {
+		i := postIndex(loaded, last.Id)
+		if i < 0 {
+			continue
+		}
+
+		older := slices.DeleteFunc(slices.Clone(loaded[i+1:]), func(post sdk.CommunityPost) bool { return paged[post.Id] })
+		if len(older) == 0 {
+			break
+		}
+
+		return append(slices.Clone(page.Data), older...), next
+	}
+
+	return page.Data, page.NextId
 }
 
 // selectPending selects the pending post when it is shown, keeping the scroll offset.
@@ -1727,24 +1794,15 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		return s, cmd
 	case listMsg:
 		s.loadingMore = false
-		s.next = msg.page.NextId
 		s.content.status.Done()
 		if msg.append {
-			s.posts = append(s.posts, msg.page.Data...)
+			s.posts, s.next = append(s.posts, msg.page.Data...), msg.page.NextId
 			s.content.feed.Set(s.feedItems()...)
 			return s, nil
 		}
 
-		s.posts, s.fresh = msg.page.Data, 0
+		s.merge(msg.page)
 		clear(s.peeks)
-		if s.pending == nil || s.mode == modePost {
-			s.content.feed.Reset(s.feedItems()...)
-		} else {
-			s.content.feed.Set(s.feedItems()...)
-			s.selectPending()
-		}
-
-		s.peeked = nil
 		return s, s.peek()
 	case detailsMsg:
 		// drop details of a post left before they arrived. The post still open updates in place, so the cursor and any
@@ -1757,6 +1815,13 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.details = msg.details
 		s.replies = msg.details.Replies.Data
 		s.repliesNext = msg.details.Replies.NextId
+		// a refresh of the feed loads only its first page, so an older post takes changes from here
+		if i := postIndex(s.posts, s.details.Post.Id); i >= 0 {
+			post, now := &s.posts[i], s.details.Post
+			post.Type, post.Rich, post.Owner, post.Edited, post.SharedBy = now.Type, now.Rich, now.Owner, now.Edited, now.SharedBy
+			s.content.feed.Set(s.feedItems()...)
+		}
+
 		s.content.status.Done()
 		s.content.thread.Set(s.threadItems()...)
 		s.selectPending()
@@ -1840,6 +1905,12 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		if msg.err != nil {
 			s.content.status.Set(ui.DangerStyle.Render(screen.ErrorText(msg.err)))
 			return s, nil
+		}
+
+		// a post without replies is gone. The list doesn't know the replies, and its reload brings back a post that stays.
+		if s.mode == modeList || msg.id == s.details.Post.Id && len(s.replies) == 0 {
+			s.posts = slices.DeleteFunc(s.posts, func(post sdk.CommunityPost) bool { return post.Id == msg.id })
+			s.content.feed.Set(s.feedItems()...)
 		}
 
 		// a deleted reply or parent stays in the thread marked as deleted, and so does a deleted post with replies.
