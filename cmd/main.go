@@ -91,7 +91,7 @@ func run() int {
 		community.New(community.NewService(client), graphics, settings.Images == "off", settings.Indentation(homeDir)),
 		activity.New(activity.NewService(client)),
 		people.New(people.NewService(client), faces),
-		profile.New(profile.NewService(client)),
+		profile.New(profile.NewService(client), faces),
 		register.New(register.NewService(client)),
 		auth.New(auth.NewService(client)),
 		user.New(user.NewService(client), faces),

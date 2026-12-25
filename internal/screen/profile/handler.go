@@ -7,17 +7,18 @@ import (
 	"time"
 
 	"charm.land/bubbles/v2/key"
-	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"git.getfriend.ly/ai/cli/internal/invite"
 	"git.getfriend.ly/ai/cli/internal/keys"
+	"git.getfriend.ly/ai/cli/internal/person"
 	"git.getfriend.ly/ai/cli/internal/router"
 	"git.getfriend.ly/ai/cli/internal/screen"
 	"git.getfriend.ly/ai/cli/internal/screen/auth"
 	"git.getfriend.ly/ai/cli/internal/screen/community"
 	"git.getfriend.ly/ai/cli/internal/ui"
 	sdk "git.getfriend.ly/ai/golang-sdk"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // Messages produced by key actions of the screen.
@@ -117,6 +118,7 @@ const (
 // Screen is a model of profile screen.
 type Screen struct {
 	service       *Service
+	faces         *person.Faces
 	user          *sdk.Authorization
 	confirmLogout bool
 	// editing shows the edit form in place of the profile. saving locks it until the save ends.
@@ -173,30 +175,19 @@ type Screen struct {
 	height int
 }
 
-// field returns input labeled with its prompt, since its value hides a placeholder.
-func field(label string, limit int) *ui.Field {
-	input := textinput.New()
-	input.Prompt = label + ": "
-	input.CharLimit = limit
-	styles := input.Styles()
-	styles.Focused.Prompt = ui.MutedStyle
-	styles.Blurred.Prompt = ui.MutedStyle
-	input.SetStyles(styles)
-	return ui.NewField(input)
-}
-
-// New creates new Screen from Service.
-func New(service *Service) Screen {
+// New creates new Screen from Service, which draws avatars with faces.
+func New(service *Service, faces *person.Faces) Screen {
 	result := Screen{
 		service: service,
+		faces:   faces,
 	}
 
 	result.content.status = ui.NewStatus()
 
-	result.content.field.nickname = field("nickname", 256)
-	result.content.field.description = field("description", 10240)
-	result.content.field.interests = field("interests", 0)
-	result.content.field.social = field("social link", 1024)
+	result.content.field.nickname = ui.FormField("nickname", 256)
+	result.content.field.description = ui.FormField("description", 10240)
+	result.content.field.interests = ui.FormField("interests", 0)
+	result.content.field.social = ui.FormField("social link", 1024)
 	result.content.fields = []*ui.Field{
 		result.content.field.nickname,
 		result.content.field.description,
@@ -204,10 +195,11 @@ func New(service *Service) Screen {
 		result.content.field.social,
 	}
 
-	result.content.prompt = field("", 0)
+	result.content.prompt = ui.FormField("", 0)
 
 	result.content.list = ui.NewList()
 	result.content.friends = ui.NewList()
+	result.content.friends.SetGap(1)
 	result.content.filter = ui.NewFilter()
 	result.content.posts = ui.NewList()
 	result.content.posts.SetGap(1)
@@ -228,7 +220,7 @@ func (s Screen) actions() []ui.Action {
 		return nil
 	case s.inviter != nil:
 		return []ui.Action{
-			{Key: keys.Bind("confirm add", keys.Profile.AddFriend), Msg: confirmAddMsg{}},
+			{Key: keys.Bind("add", keys.Profile.AddFriend), Msg: confirmAddMsg{}},
 			{Key: keys.Bind("cancel", keys.Common.Cancel), Msg: cancelAddMsg{}},
 		}
 	case s.prompt != promptNone:
@@ -251,12 +243,12 @@ func (s Screen) actions() []ui.Action {
 		}
 	case s.confirmLogout:
 		return []ui.Action{
-			{Key: keys.Bind("confirm logout", keys.Profile.Logout), Msg: logoutMsg{}},
+			{Key: keys.Bind("log out", keys.Profile.Logout), Msg: logoutMsg{}},
 			{Key: keys.Bind("cancel", keys.Common.Cancel), Msg: cancelLogoutMsg{}},
 		}
 	case s.confirmUnlink:
 		return []ui.Action{
-			{Key: keys.Bind("confirm unlink", keys.Profile.UnlinkEmail), Msg: unlinkMsg{}},
+			{Key: keys.Bind("unlink", keys.Profile.UnlinkEmail), Msg: unlinkMsg{}},
 			{Key: keys.Bind("cancel", keys.Common.Cancel), Msg: cancelUnlinkMsg{}},
 		}
 	case s.user != nil:
@@ -290,7 +282,7 @@ func (s Screen) actions() []ui.Action {
 				ui.Action{Key: keys.Bind("edit profile", keys.Profile.Edit), Msg: editMsg{}})
 		}
 
-		// the footer drops hints from the end when they don't fit, so the rarely used email keys and logout come last
+		// the footer shows only the first hints, so the rarely used email keys and logout come last
 		actions = append(actions, ui.Action{Key: keys.Bind("invite", keys.Profile.Invite), Msg: inviteMsg{}})
 		// like the web, revoking is offered next to an invite link
 		if s.invite.link != "" {
@@ -382,9 +374,11 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.width = msg.Width
 		s.height = msg.Height
 		s.content.posts.Set(s.postItems()...)
+		s.content.friends.Set(s.friendItems()...)
 		return s, nil
-	case screen.MinuteMsg:
+	case screen.MinuteMsg, screen.FacesMsg:
 		s.content.posts.Set(s.postItems()...)
+		s.content.friends.Set(s.friendItems()...)
 		return s, nil
 	case editMsg:
 		interests := make([]string, len(s.self.Interests.Value()))
@@ -392,10 +386,10 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			interests[i] = interest.Value()
 		}
 
-		s.content.field.nickname.Raw().SetValue(s.self.Nickname.Value())
-		s.content.field.description.Raw().SetValue(s.self.Description.Value())
-		s.content.field.interests.Raw().SetValue(strings.Join(interests, ", "))
-		s.content.field.social.Raw().SetValue(s.self.SocialLink.Value())
+		s.content.field.nickname.Set(s.self.Nickname.Value())
+		s.content.field.description.Set(s.self.Description.Value())
+		s.content.field.interests.Set(strings.Join(interests, ", "))
+		s.content.field.social.Set(s.self.SocialLink.Value())
 
 		items := make([]ui.Component, len(s.content.fields))
 		for i, field := range s.content.fields {
@@ -751,16 +745,16 @@ func (s Screen) loadPosts(cursor *sdk.CursorId) tea.Cmd {
 	}
 }
 
+// listWidth returns the width of the friends and posts, in the right pane of a wide screen.
+func (s Screen) listWidth() int {
+	return ui.ReadingWidth(s.width) + 4
+}
+
 // postItems builds a button for each of the user's posts. The button opens the post.
 func (s Screen) postItems() []ui.Component {
-	width := 74
-	if s.width > 0 {
-		width = max(s.width-6, 20)
-	}
-
 	items := make([]ui.Component, len(s.posts))
 	for i, post := range s.posts {
-		items[i] = ui.NewButton(community.Preview(post, s.user.Id, width), screen.Send(openPostMsg{index: i}))
+		items[i] = ui.NewButton(community.Preview(post, s.user.Id, ui.ReadingWidth(s.width)), screen.Send(openPostMsg{index: i}))
 	}
 
 	return items
@@ -787,11 +781,15 @@ func (s Screen) reloadFriends() tea.Cmd {
 
 // friendItems builds a button for each friend that matches the filter. The button opens that friend's profile.
 func (s Screen) friendItems() []ui.Component {
+	width := ui.ReadingWidth(s.width) - person.Gutter
 	listed := s.listed()
 	items := make([]ui.Component, len(listed))
 	for i, index := range listed {
 		friend := s.friends[index]
-		items[i] = ui.NewButton(friend.Nickname.Value()+ui.Frozen(friend.IsFrozen), screen.Send(openFriendMsg{index: index}))
+		about, _, _ := strings.Cut(friend.Description.Value(), "\n")
+		row := ansi.Truncate(ui.BoldStyle.Render(friend.Nickname.Value())+ui.Frozen(friend.IsFrozen), width, "…") +
+			"\n" + ui.MutedStyle.Render(ansi.Truncate(ui.Emojize(about), width, "…"))
+		items[i] = ui.NewButton(s.faces.Beside(&friend, row), screen.Send(openFriendMsg{index: index}))
 	}
 
 	return items
@@ -812,19 +810,20 @@ func (s Screen) listed() []int {
 
 // ask shows the field for p, empty and focused.
 func (s *Screen) ask(p prompt) tea.Cmd {
-	input := s.content.prompt.Raw()
+	field := s.content.prompt
+	input := field.Raw()
 	switch p {
 	case promptInvite:
-		input.Prompt, input.Placeholder, input.CharLimit = "invite link: ", "link or token", 0
+		field.Title, input.Placeholder, input.CharLimit = "invite link", "link or token", 0
 	case promptEmail:
-		input.Prompt, input.Placeholder, input.CharLimit = "email: ", "", 2048
+		field.Title, input.Placeholder, input.CharLimit = "email", "you@example.com", 2048
 	case promptCode:
-		input.Prompt, input.Placeholder, input.CharLimit = "code: ", "8 digits from the email", 8
+		field.Title, input.Placeholder, input.CharLimit = "code", "8 digits from the email", 8
 	}
 
 	s.prompt = p
-	input.SetValue("")
-	_, cmd := s.content.prompt.Update(ui.FocusMsg{})
+	field.Set("")
+	_, cmd := field.Update(ui.FocusMsg{})
 	return cmd
 }
 
@@ -845,7 +844,6 @@ func (s Screen) save() tea.Cmd {
 	user, self := s.user, s.self
 	nickname, description := s.content.field.nickname.Value(), s.content.field.description.Value()
 	interests, social := s.content.field.interests.Value(), s.content.field.social.Value()
-
 	s.content.status.Busy("saving")
 	return func() tea.Msg {
 		if err := s.service.edit(user, self, nickname, description, interests, social); err != nil {
@@ -857,34 +855,51 @@ func (s Screen) save() tea.Cmd {
 	}
 }
 
-// profile renders the loaded profile, empty until it loads.
-func (s Screen) profile() string {
+// card renders the loaded profile wrapped to width, with the email and the invite link under it. It is empty until the
+// profile loads.
+func (s Screen) card(width int) string {
 	if s.self == nil {
 		return ""
 	}
 
-	interests := make([]string, len(s.self.Interests.Value()))
-	for i, interest := range s.self.Interests.Value() {
-		interests[i] = interest.Value()
-	}
-
-	email := ""
+	email := ui.MutedStyle.Render("no email linked")
 	if s.email() != "" {
 		email = s.shownEmail()
 	}
 
-	invite := ""
+	account := ui.Fields("email", email)
 	if s.invite.link != "" {
-		invite = s.invite.link + ui.MutedStyle.Render(" expires "+s.invite.expiration.Local().Format("Mon 15:04"))
+		account += "\n\n" + ui.Fields("invite link", s.invite.link) +
+			"\n" + ui.MutedStyle.Render("expires "+s.invite.expiration.Local().Format("Mon 15:04"))
 	}
 
-	// long descriptions wrap to the window instead of running off its edge
-	return lipgloss.NewStyle().Width(max(s.width, 20)).Render(ui.BoldStyle.Render(s.self.Nickname.Value()) + "\n" + ui.Fields(
-		"email", email,
-		"description", ui.Emojize(s.self.Description.Value()),
-		"interests", strings.Join(interests, ", "),
-		"social link", s.self.SocialLink.Value(),
-		"invite link", invite))
+	return s.faces.Card(*s.self, width) + "\n\n" + lipgloss.NewStyle().Width(width).Render(account)
+}
+
+// Question returns what the screen asks to confirm, or "".
+func (s Screen) Question() string {
+	switch {
+	case s.sending:
+		return ""
+	case s.confirmLogout && s.email() == "":
+		// like the web, warn harder when there is no email to log back in with
+		return "You have no email linked. Logging out loses this account for good. Log out anyway?"
+	case s.confirmLogout && s.showEmail:
+		return "Log out? You can log back in with " + s.email() + "."
+	case s.confirmLogout:
+		return "Log out? You can log back in with your email."
+	case s.confirmUnlink:
+		return "Unlink your email? Without it, logging out loses this account for good."
+	case s.inviter != nil:
+		return s.inviter.Question()
+	}
+
+	return ""
+}
+
+// Harmless reports whether the question is about adding a friend, which is safe to confirm.
+func (s Screen) Harmless() bool {
+	return s.inviter != nil
 }
 
 // Unsaved reports whether the profile is being edited.
@@ -897,6 +912,18 @@ func (s Screen) Typing() bool {
 	return s.editing || s.prompt != promptNone || s.content.filter.Typing()
 }
 
+// Position returns the selected friend or post, counting from 1, and how many there are. The footer shows both.
+func (s Screen) Position() (int, int) {
+	switch {
+	case s.editing, s.prompt != promptNone:
+		return 0, 0
+	case s.showPosts:
+		return s.content.posts.Cursor() + 1, s.content.posts.Len()
+	}
+
+	return s.content.friends.Cursor() + 1, s.content.friends.Len()
+}
+
 func (s Screen) Status() *ui.Status {
 	return s.content.status
 }
@@ -907,81 +934,74 @@ func (s Screen) View() string {
 	}
 
 	if s.editing {
-		for _, field := range s.content.fields {
-			field.Raw().SetWidth(max(s.width-10-lipgloss.Width(field.Raw().Prompt), 10))
-		}
-
-		return s.content.list.View()
+		ui.FitFields(s.content.fields, s.width)
+		return ui.Form(s.width, s.height, "edit profile", "separate interests with commas", s.content.list)
 	}
 
-	var parts []string
-	profile := s.profile()
-	if profile != "" {
-		parts = append(parts, profile)
+	if s.self == nil {
+		return ""
 	}
 
-	if s.confirmLogout {
-		// like the web, warn harder when there is no email to log back in with
-		warning := "You have no email bound. Logging out loses this account for good. Log out anyway?"
-		switch {
-		case s.email() != "" && s.showEmail:
-			warning = "Log out? You can log back in with " + s.email() + "."
-		case s.email() != "":
-			warning = "Log out? You can log back in with your email."
-		}
-
-		parts = append(parts, ui.DangerStyle.Render(warning+" Press "+keys.Profile.Logout.Key()+" again to confirm."))
+	left, _ := ui.Split(s.width)
+	width := left - 2
+	if left == 0 {
+		width = ui.ReadingWidth(s.width)
 	}
 
-	if s.confirmUnlink {
-		parts = append(parts, ui.DangerStyle.Render("Unlink your email? Without it, logging out loses this account for good. Press "+
-			keys.Profile.UnlinkEmail.Key()+" again to confirm."))
-	}
-
+	card := s.card(width)
 	if s.prompt != promptNone {
-		s.content.prompt.Raw().SetWidth(max(s.width-10-lipgloss.Width(s.content.prompt.Raw().Prompt), 10))
-		parts = append(parts, s.content.prompt.View())
+		s.content.prompt.Raw().SetWidth(max(width-5, 10))
+		field := s.content.prompt.View()
+		if left == 0 {
+			// the field takes the place of the profile, which can be taller than the screen
+			card = field
+		} else {
+			card += "\n\n" + field
+		}
+	} else if left == 0 {
+		card = person.Above(card, s.height)
 	}
 
-	if s.inviter != nil {
-		parts = append(parts, lipgloss.NewStyle().Width(max(s.width, 20)).Render(s.inviter.Question()))
+	card = "  " + strings.ReplaceAll(card, "\n", "\n  ")
+	if left == 0 {
+		return s.listView(card + "\n\n")
 	}
 
-	switch {
-	case profile != "" && s.showPosts:
-		parts = append(parts, ui.BoldStyle.Render("posts"))
-		if len(s.posts) == 0 && !s.loadingPosts {
-			parts = append(parts, ui.MutedStyle.Render("no posts yet"))
-		}
-	case profile != "":
-		parts = append(parts, ui.BoldStyle.Render(fmt.Sprintf("friends (%d)", len(s.friends))))
-		if len(s.friends) == 0 {
-			parts = append(parts, ui.MutedStyle.Render("no friends yet"))
-		}
+	return ui.Columns(card, s.listView(""), left, s.height)
+}
 
-		if filter := s.content.filter.View(s.width); filter != "" {
-			parts = append(parts, filter)
-		}
-
-		if s.content.filter.Query() != "" && len(s.listed()) == 0 {
-			parts = append(parts, ui.MutedStyle.Render("nobody matches"))
-		}
-	}
-
-	header := strings.Join(parts, "\n\n")
-	list := s.content.friends
+// listView renders the friends or the posts under above, with the switch between them on top.
+func (s Screen) listView(above string) string {
+	friends, posts := ui.AccentStyle, ui.MutedStyle
+	list, empty := s.content.friends, "no friends yet"
 	if s.showPosts {
-		list = s.content.posts
+		friends, posts = posts, friends
+		list, empty = s.content.posts, "no posts yet"
+	}
+
+	view := above + "  " + friends.Render(fmt.Sprintf("friends %d", len(s.friends))) + "   " + posts.Render("posts") + "\n\n"
+	if !s.showPosts {
+		if filter := s.content.filter.View(s.listWidth()); filter != "" {
+			view += filter + "\n\n"
+		}
+
+		if s.content.filter.Query() != "" {
+			empty = "nobody matches"
+		}
 	}
 
 	if list.Len() == 0 {
-		return header
+		if s.loadingPosts {
+			return view
+		}
+
+		return view + "  " + ui.MutedStyle.Render(empty)
 	}
 
-	// the list fills the height left under everything else, so the logout warning stays on screen
-	list.SetWidth(s.width)
-	list.SetHeight(max(s.height-lipgloss.Height(header)-1, 3))
-	// the list starts below the header and the blank line after it
-	list.SetTop(lipgloss.Height(header) + 1)
-	return lipgloss.JoinVertical(lipgloss.Left, header, "", list.View())
+	// the list fills the height left under everything else
+	top := strings.Count(view, "\n")
+	list.SetWidth(s.listWidth())
+	list.SetHeight(max(s.height-top, 3))
+	list.SetTop(top)
+	return view + list.View()
 }
