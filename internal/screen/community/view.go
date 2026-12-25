@@ -385,7 +385,7 @@ func (s Screen) Keys() []key.Binding {
 // menuActions builds keys of the composer menu. Preview and discard need a draft, and private needs a mention.
 func (s Screen) menuActions() []ui.Action {
 	var actions []ui.Action
-	if s.content.field.Value() != "" {
+	if s.content.field.Value() != "" && !s.livePreview() {
 		actions = append(actions, ui.Action{Key: keys.Bind("preview", keys.Community.Preview), Msg: previewMsg{}})
 	}
 
@@ -1036,7 +1036,18 @@ func (s Screen) composer() string {
 		return "  " + strings.ReplaceAll(strings.Join(parts, "\n\n"), "\n", "\n  ")
 	}
 
+	if s.livePreview() && s.content.field.Value() != "" {
+		body := ui.MutedStyle.Render("preview") + "\n\n" + s.body(richText(rich), s.textWidth())
+		parts = append(parts, "", "  "+strings.ReplaceAll(body, "\n", "\n  "))
+	}
+
 	return strings.Join(parts, "\n")
+}
+
+// livePreview reports whether the draft shows as a post under the composer while the user types. A new post on a wide
+// screen has the room for it.
+func (s Screen) livePreview() bool {
+	return s.mode == modeList && s.wide()
 }
 
 // privatePost reports whether the draft posts as a private post: a new post marked private that mentions someone.

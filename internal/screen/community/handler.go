@@ -1561,7 +1561,12 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			s.stopAttaching()
 		}
 
-		return s, s.focusComposer()
+		cmd := s.focusComposer()
+		if s.livePreview() {
+			cmd = tea.Batch(cmd, s.loadMedia(media(richText(s.draft()))))
+		}
+
+		return s, cmd
 	case cancelDeleteMsg:
 		s.confirmDelete = false
 		return s, nil
