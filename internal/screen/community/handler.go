@@ -238,6 +238,8 @@ type Screen struct {
 	images    map[int]string
 	nextImage int
 	uploads   int
+	// transfers counts the bytes of the running uploads, and of the ones that finished while others still run
+	transfers []*transfer
 	// mentions holds the friends of the draft mention tokens by token. friends are the ones the composer suggests.
 	mentions map[string]sdk.UserDetails
 	friends  []sdk.UserDetails
@@ -982,7 +984,7 @@ func (s *Screen) stopAttaching() tea.Cmd {
 
 // attach puts an [image N] token at the cursor and runs upload, which returns the URL of the image. The token stands
 // for the image until the upload ends, and goes away if it fails. prompt keeps the path prompt open until it succeeds.
-func (s *Screen) attach(prompt bool, upload func() (string, error)) tea.Cmd {
+func (s *Screen) attach(prompt bool, upload func(*transfer) (string, error)) tea.Cmd {
 	if s.user == nil {
 		return nil
 	}
@@ -1008,9 +1010,11 @@ func (s *Screen) attach(prompt bool, upload func() (string, error)) tea.Cmd {
 
 	s.images[n] = ""
 	s.uploads++
+	progress := &transfer{}
+	s.transfers = append(s.transfers, progress)
 	s.unfocusComposer()
 	return s.request("uploading image", func() (tea.Msg, error) {
-		url, err := upload()
+		url, err := upload(progress)
 		return attachedMsg{n: n, url: url, err: err, prompt: prompt}, nil
 	})
 }
@@ -1811,14 +1815,14 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			s.attachDir = dir
 		}
 
-		return s, s.attach(true, func() (string, error) {
-			return s.service.upload(s.user, path)
+		return s, s.attach(true, func(progress *transfer) (string, error) {
+			return s.service.upload(s.user, path, progress)
 		})
 	case cancelAttachMsg:
 		return s, s.stopAttaching()
 	case pasteImageMsg:
-		return s, s.attach(false, func() (string, error) {
-			return s.service.uploadClipboard(s.user)
+		return s, s.attach(false, func(progress *transfer) (string, error) {
+			return s.service.uploadClipboard(s.user, progress)
 		})
 	case tea.PasteMsg:
 		// image files dropped onto the composer upload in place of pasting their paths
@@ -1837,8 +1841,8 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		}
 
 		for _, path := range paths {
-			cmds = append(cmds, s.attach(false, func() (string, error) {
-				return s.service.upload(s.user, path)
+			cmds = append(cmds, s.attach(false, func(progress *transfer) (string, error) {
+				return s.service.upload(s.user, path, progress)
 			}))
 		}
 
@@ -1861,6 +1865,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case attachedMsg:
 		s.uploads--
 		if s.uploads == 0 {
+			s.transfers = nil
 			s.content.status.Set("")
 		}
 

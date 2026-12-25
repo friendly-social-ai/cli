@@ -500,6 +500,21 @@ func (s Screen) Badge() string {
 	return ""
 }
 
+// Progress returns how much of the image uploads is sent, from 0 to 1. ok is false when none runs.
+func (s Screen) Progress() (done float64, ok bool) {
+	var sent, size int64
+	for _, t := range s.transfers {
+		sent += t.sent.Load()
+		size += t.size.Load()
+	}
+
+	if size == 0 {
+		return 0, len(s.transfers) > 0
+	}
+
+	return float64(sent) / float64(size), true
+}
+
 // News returns the number of posts that a refresh would add.
 func (s Screen) News() int {
 	return s.fresh
@@ -1104,6 +1119,10 @@ func (s Screen) composer() string {
 	count := ""
 	if n := utf8.RuneCountInString(rich.Markdown); n > 999 {
 		count = fmt.Sprintf("%d / %d", n, charLimit)
+	}
+
+	if done, ok := s.Progress(); ok {
+		count = fmt.Sprintf("uploading %d%%", int(done*100))
 	}
 
 	if s.submitting {

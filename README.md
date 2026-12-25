@@ -53,7 +53,7 @@ make run
   math goes between `$$` lines or in a ` ```math ` block. It draws as an image with MathJax when the terminal has
   graphics, and as Unicode otherwise. Text the math font lacks, like CJK or emoji, draws with system fonts, which
   the app indexes once into `friendly/fonts` of the user cache folder. Math that neither can show stays as its source
-- Drag, paste or attach (with auto path completion) for images
+- Drag, paste or attach (with auto path completion) for images. The composer shows the percentage sent
 - Change any key in `~/.config/friendly/keys.toml`, see [docs/keys.md](docs/keys.md)
 - Change the colors in `~/.config/friendly/theme.toml`, see [docs/theme.md](docs/theme.md)
 - Turn images off or change how often the app checks for new posts in `~/.config/friendly/config.toml`, see

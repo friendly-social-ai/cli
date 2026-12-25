@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"git.getfriend.ly/ai/cli/internal/imagefile"
@@ -160,8 +161,24 @@ func (s *Service) image(url string) (image.Image, error) {
 	return img, nil
 }
 
-// upload sends image at path typed or dropped onto the terminal and returns its URL for embedding into a post.
-func (s *Service) upload(user *sdk.Authorization, path string) (string, error) {
+// transfer counts the bytes of an upload while it runs. size is 0 until the upload starts.
+type transfer struct{ sent, size atomic.Int64 }
+
+// counted counts the bytes read through it as sent.
+type counted struct {
+	io.Reader
+	transfer *transfer
+}
+
+func (c counted) Read(p []byte) (int, error) {
+	n, err := c.Reader.Read(p)
+	c.transfer.sent.Add(int64(n))
+	return n, err
+}
+
+// upload sends image at path typed or dropped onto the terminal and returns its URL for embedding into a post. It
+// counts the sent bytes in progress.
+func (s *Service) upload(user *sdk.Authorization, path string, progress *transfer) (string, error) {
 	path, err := imagefile.Clean(path)
 	if err != nil {
 		return "", err
@@ -182,7 +199,8 @@ func (s *Service) upload(user *sdk.Authorization, path string) (string, error) {
 		return "", fmt.Errorf("failed to read image: %w", err)
 	}
 
-	file, err := s.client.UploadFile(context.Background(), user, filepath.Base(path), f, size)
+	progress.size.Store(size)
+	file, err := s.client.UploadFile(context.Background(), user, filepath.Base(path), counted{f, progress}, size)
 	if err != nil {
 		return "", err
 	}
@@ -191,14 +209,14 @@ func (s *Service) upload(user *sdk.Authorization, path string) (string, error) {
 }
 
 // uploadClipboard sends the image in the system clipboard and returns its URL for embedding into a post.
-func (s *Service) uploadClipboard(user *sdk.Authorization) (string, error) {
+func (s *Service) uploadClipboard(user *sdk.Authorization, progress *transfer) (string, error) {
 	path, err := clipboardImage()
 	if err != nil {
 		return "", err
 	}
 	defer os.Remove(path) //nolint:errcheck
 
-	return s.upload(user, path)
+	return s.upload(user, path, progress)
 }
 
 // clipboardImage saves the image in the system clipboard to a temporary png file and returns its path. It reads the
