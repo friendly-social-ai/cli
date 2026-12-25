@@ -28,7 +28,9 @@ type (
 	toggleEmailMsg  struct{}
 	editMsg         struct{}
 	cancelEditMsg   struct{}
-	saveMsg         struct{}
+	// keepEditingMsg goes back to the edit form from the question about its changes
+	keepEditingMsg struct{}
+	saveMsg        struct{}
 	// inviteMsg creates the invite link, or with revoke replaces it with a new one
 	inviteMsg       struct{ revoke bool }
 	addMsg          struct{}
@@ -121,6 +123,10 @@ type Screen struct {
 	faces         *person.Faces
 	user          *sdk.Authorization
 	confirmLogout bool
+	// original holds the text of each field of the edit form before any change. confirmDiscard is true while the screen
+	// asks whether to discard them.
+	original       []string
+	confirmDiscard bool
 	// editing shows the edit form in place of the profile. saving locks it until the save ends.
 	editing bool
 	saving  bool
@@ -232,6 +238,11 @@ func (s Screen) actions() []ui.Action {
 		return []ui.Action{
 			{Key: keys.Bind(submit, keys.Common.Confirm), Msg: submitMsg{}},
 			{Key: keys.Bind("cancel", keys.Common.Cancel), Msg: cancelPromptMsg{}},
+		}
+	case s.confirmDiscard:
+		return []ui.Action{
+			{Key: keys.Bind("discard", keys.Common.Confirm), Msg: cancelEditMsg{}},
+			{Key: keys.Bind("keep editing", keys.Common.Cancel), Msg: keepEditingMsg{}},
 		}
 	case s.editing:
 		return []ui.Action{
@@ -396,18 +407,33 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.content.field.social.Set(s.self.SocialLink.Value())
 
 		items := make([]ui.Component, len(s.content.fields))
+		s.original = make([]string, len(s.content.fields))
 		for i, field := range s.content.fields {
 			items[i] = field
+			s.original[i] = field.Value()
 		}
 
 		s.editing = true
 		s.content.list.Reset(items...)
 		return s, nil
+	case keepEditingMsg:
+		s.confirmDiscard = false
+		return s, nil
 	case cancelEditMsg:
+		if s.changed() && !s.confirmDiscard {
+			s.confirmDiscard = true
+			return s, nil
+		}
+
 		s.stopEditing()
 		s.content.status.Set("")
 		return s, nil
 	case saveMsg:
+		if !s.changed() {
+			s.stopEditing()
+			return s, nil
+		}
+
 		if i := ui.Invalid(s.content.fields); i >= 0 {
 			return s, s.content.list.SelectFocused(i)
 		}
@@ -864,8 +890,23 @@ func (s *Screen) stopPrompt() {
 
 // stopEditing hides the edit form and unfocuses its field.
 func (s *Screen) stopEditing() {
-	s.editing = false
+	s.editing, s.confirmDiscard = false, false
 	s.content.list.Update(ui.UnfocusMsg{})
+}
+
+// changed reports whether the edit form differs from the profile.
+func (s Screen) changed() bool {
+	if !s.editing {
+		return false
+	}
+
+	for i, field := range s.content.fields {
+		if field.Value() != s.original[i] {
+			return true
+		}
+	}
+
+	return false
 }
 
 // save edits the profile with the form, then reloads it.
@@ -910,6 +951,8 @@ func (s Screen) Question() string {
 	switch {
 	case s.sending:
 		return ""
+	case s.confirmDiscard:
+		return "Discard your changes?"
 	case s.confirmLogout && s.email() == "":
 		// like the web, warn harder when there is no email to log back in with
 		return "You have no email linked. Logging out loses this account for good. Log out anyway?"
@@ -931,14 +974,14 @@ func (s Screen) Harmless() bool {
 	return s.inviter != nil
 }
 
-// Unsaved reports whether the profile is being edited.
+// Unsaved reports whether the edit form has changes.
 func (s Screen) Unsaved() bool {
-	return s.editing
+	return s.changed()
 }
 
 // Typing reports whether the edit form, the field under the profile or the filter takes typed text.
 func (s Screen) Typing() bool {
-	return s.editing || s.prompt != promptNone || s.content.filter.Typing()
+	return s.editing && !s.confirmDiscard || s.prompt != promptNone || s.content.filter.Typing()
 }
 
 // Position returns the selected friend or post, counting from 1, and how many there are. The footer shows both.
