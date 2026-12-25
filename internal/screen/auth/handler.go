@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"fmt"
 	"log/slog"
 	"strings"
 
@@ -30,15 +29,19 @@ type (
 	nextMsg struct{}
 	// fieldMsg moves typing by step fields, down for a positive step and up for a negative one.
 	fieldMsg struct{ step int }
-	// rejectedMsg reports that confirming the code failed.
+	// sentMsg reports that the server sent a code to email.
+	sentMsg struct{ email string }
+	// rejectedMsg reports that sending or confirming the code failed.
 	rejectedMsg struct{ err error }
 )
 
 // Screen is a model of e-mail login screen.
 type Screen struct {
 	service *Service
-	// confirming locks the form until the server checks the code
-	confirming bool
+	// waiting locks the form until the server sent or checked the code
+	waiting bool
+	// sent is the email the last code went to
+	sent string
 
 	content struct {
 		list   *ui.List
@@ -104,7 +107,7 @@ func (s Screen) Init() tea.Cmd {
 }
 
 func (s Screen) actions() []ui.Action {
-	if s.confirming {
+	if s.waiting {
 		return nil
 	}
 
@@ -135,11 +138,10 @@ func (s Screen) send() tea.Cmd {
 	s.content.status.Busy("sending code")
 	return func() tea.Msg {
 		if err := s.service.send(email); err != nil {
-			return screen.ErrorMsg{Value: err}
+			return router.TargetMsg{Type: screen.TypeAuth, Inner: rejectedMsg{err: err}}
 		}
 
-		s.content.status.Set(fmt.Sprintf("code sent to %s, check your inbox", email))
-		return screen.TickMsg{}
+		return router.TargetMsg{Type: screen.TypeAuth, Inner: sentMsg{email: email}}
 	}
 }
 
@@ -168,17 +170,22 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			return s, screen.Send(action)
 		}
 	case nextMsg:
-		if s.content.list.Cursor() == 0 {
-			return s, tea.Batch(s.send(), s.content.list.SelectFocused(1))
+		sending := s.content.list.Cursor() == 0
+		s.waiting = true
+		s.content.list.Update(ui.UnfocusMsg{})
+		if sending {
+			return s, s.send()
 		}
 
-		s.confirming = true
-		s.content.list.Update(ui.UnfocusMsg{})
 		return s, s.confirm()
+	case sentMsg:
+		s.waiting, s.sent = false, msg.email
+		s.content.field.code.Set("")
+		return s, tea.Batch(s.content.status.Notice("code sent"), s.content.list.SelectFocused(1))
 	case rejectedMsg:
-		s.confirming = false
+		s.waiting = false
 		s.content.status.Set(ui.DangerStyle.Render(screen.ErrorText(msg.err)))
-		// typing goes back to the code field
+		// typing goes back to the field it left
 		return s, s.content.list.SelectFocused(s.content.list.Cursor())
 	case fieldMsg:
 		return s, s.content.list.SelectFocused(s.content.list.Cursor() + msg.step)
@@ -190,6 +197,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			field.Set("")
 		}
 
+		s.sent = ""
 		s.content.status.Set("")
 		if msg.Expired {
 			s.content.status.Set(ui.DangerStyle.Render("session expired, log in again"))
@@ -205,7 +213,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			screen.Send(router.BroadcastMsg{Inner: LogoutMsg{Expired: true}}),
 			screen.Send(screen.ChangeMsg{NewType: screen.TypeAuth}))
 	case LoginMsg:
-		s.confirming = false
+		s.waiting = false
 		return s, func() tea.Msg {
 			return screen.ChangeMsg{NewType: screen.TypeCommunity}
 		}
@@ -214,7 +222,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		return s, nil
 	}
 
-	if s.confirming {
+	if s.waiting {
 		return s, nil
 	}
 
@@ -233,5 +241,10 @@ func (s Screen) Status() *ui.Status {
 
 func (s Screen) View() string {
 	ui.FitFields(s.content.fields, s.width)
-	return ui.Form(s.width, s.height, "log in", "enter your email and we send you a code", s.content.list)
+	hint := "enter your email and we send you a code"
+	if s.sent != "" {
+		hint = "we sent a code to " + s.sent
+	}
+
+	return ui.Form(s.width, s.height, "log in", hint, s.content.list)
 }

@@ -22,9 +22,6 @@ type ErrorMsg struct {
 	Value error
 }
 
-// TickMsg signals that screen must be redrawn.
-type TickMsg struct{}
-
 // MinuteMsg reaches every screen once a minute, to redraw relative times.
 type MinuteMsg struct{}
 
