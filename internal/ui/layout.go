@@ -7,6 +7,24 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+// Overlay draws box over view with its top left corner at cell x, y.
+func Overlay(view, box string, x, y int) string {
+	lines := strings.Split(view, "\n")
+	for i, row := range strings.Split(box, "\n") {
+		if y+i < 0 || y+i >= len(lines) {
+			continue
+		}
+
+		line, end := lines[y+i], x+ansi.StringWidth(row)
+		// a wide character cut by the right edge of the box leaves its other cell empty
+		rest := ansi.TruncateLeft(line, end, "")
+		gap := max(ansi.StringWidth(line)-end-ansi.StringWidth(rest), 0)
+		lines[y+i] = pad(ansi.Truncate(line, x, ""), x) + ansi.ResetStyle + row + ansi.ResetStyle + strings.Repeat(" ", gap) + rest
+	}
+
+	return strings.Join(lines, "\n")
+}
+
 // Spread puts left and right at the two ends of a line width cells wide. It truncates left when both don't fit.
 func Spread(left, right string, width int) string {
 	left = ansi.Truncate(left, max(width-ansi.StringWidth(right)-1, 0), "…")

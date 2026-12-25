@@ -138,7 +138,7 @@ func (w Wrapper) update(msg tea.Msg) (Wrapper, tea.Cmd) {
 		}
 
 		// the wheel scrolls the list. It does nothing while typing, since the cursor could follow the scroll off the field.
-		if !w.typing {
+		if !w.typing && w.model.Question() == "" {
 			switch msg.Button {
 			case tea.MouseWheelDown:
 				return w, func() tea.Msg {
@@ -161,6 +161,11 @@ func (w Wrapper) update(msg tea.Msg) (Wrapper, tea.Cmd) {
 		if w.help {
 			w.help = false
 			return w, nil
+		}
+
+		// a click away from a question cancels it, like any key the question doesn't name
+		if w.model.Question() != "" {
+			return w.act("")
 		}
 
 		// while typing, the field under the cursor loses focus and the field under the click gets it
@@ -215,6 +220,11 @@ func (w Wrapper) update(msg tea.Msg) (Wrapper, tea.Cmd) {
 			}
 
 			break
+		}
+
+		// a question takes every key, so none of them quits or moves behind it
+		if w.model.Question() != "" {
+			return w.act(k)
 		}
 
 		if w.pending != "" {
@@ -492,6 +502,8 @@ func (w Wrapper) footer() string {
 	switch {
 	case w.help:
 		hints = renderKeys([]key.Binding{keys.Hint("close", keys.Navigation.Help.Key()+" / "+keys.Common.Cancel.Key())}, room, 1)
+	case w.model.Question() != "":
+		// the question shows its own keys
 	case w.pending != "":
 		// a pending sequence has no timeout, as in vim, so the footer shows what completes it
 		pending := ui.AccentStyle.Render(w.pending) + ui.MutedStyle.Render(" pending") + keySeparator
@@ -550,7 +562,46 @@ func (w Wrapper) content() string {
 	}
 
 	content = ui.Clip(ui.SplitConjuncts(content), w.width, height)
+	if w.model.Question() != "" {
+		box := w.questionView()
+		content = w.float(content, box, w.questionTop(box))
+	}
+
 	return content + "\n" + footer
+}
+
+// float draws box over content from line top, in the middle of the screen. The cursor of the content goes away, since
+// the box has the keys.
+func (w Wrapper) float(content, box string, top int) string {
+	content, _ = ui.TakeCursor(content)
+	return ui.Overlay(content, ui.SplitConjuncts(box), max((w.width-lipgloss.Width(box))/2, 0), top)
+}
+
+// questionView renders what the current screen asks, with the keys that answer it on as many lines as they take.
+func (w Wrapper) questionView() string {
+	width := min(w.width-6, 60)
+	lines := []string{lipgloss.NewStyle().Width(width).Render(w.model.Question()), ""}
+	for rest := w.keys(); len(rest) > 0; {
+		n := 1
+		for n < len(rest) && renderKeys(rest[:n+1], width, -1) != renderKeys(rest[:n], width, -1) {
+			n++
+		}
+
+		lines = append(lines, renderKeys(rest[:n], width, -1))
+		rest = rest[n:]
+	}
+
+	color := ui.ColorDanger
+	if w.model.Harmless() {
+		color = ui.ColorPrimary
+	}
+
+	return ui.Box("", strings.Join(lines, "\n"), color)
+}
+
+// questionTop returns the screen line where box asks its question.
+func (w Wrapper) questionTop(box string) int {
+	return max((w.height-lipgloss.Height(w.footer())-lipgloss.Height(box))/3, 0)
 }
 
 // tooSmall reports whether the terminal is smaller than the layout fits.

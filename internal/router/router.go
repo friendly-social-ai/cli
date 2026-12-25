@@ -181,7 +181,8 @@ func (r Router) update(msg tea.Msg) (Router, tea.Cmd) {
 
 		return r, nil
 	case ui.ActionMsg:
-		if r.OnTab() {
+		// a question takes every key, including the tab keys
+		if r.OnTab() && r.Question() == "" {
 			for i, tab := range tabs {
 				if keys.Navigation.Tabs[i].Matches(msg.Keys) {
 					return r.pick(tab.screen)
@@ -279,6 +280,23 @@ func (r Router) isTab(t screen.Type) bool {
 	}
 
 	return false
+}
+
+// Question returns what the current screen asks to confirm, or "". Only screens with a Question method can ask.
+func (r Router) Question() string {
+	holder, ok := r.screens[r.current].(interface{ Question() string })
+	if !ok {
+		return ""
+	}
+
+	return holder.Question()
+}
+
+// Harmless reports whether the question of the current screen is safe to confirm, so its box isn't in the danger color.
+// Only screens with a Harmless method have such questions.
+func (r Router) Harmless() bool {
+	holder, ok := r.screens[r.current].(interface{ Harmless() bool })
+	return ok && holder.Harmless()
 }
 
 // brand starts the title line, and tabSeparator goes between its parts.
