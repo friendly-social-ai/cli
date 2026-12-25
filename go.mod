@@ -4,20 +4,20 @@ go 1.27.5
 
 require (
 	charm.land/bubbles/v2 v2.2.2
-	charm.land/bubbletea/v2 v2.3.0
+	charm.land/bubbletea/v2 v2.4.1
 	charm.land/glamour/v2 v2.1.0
 	charm.land/lipgloss/v2 v2.1.1
 	git.getfriend.ly/ai/golang-sdk v0.0.0-20261217135504-f98723f24331
 	github.com/BurntSushi/toml v1.6.0
 	github.com/atotto/clipboard v0.1.4
 	github.com/charmbracelet/colorprofile v0.4.3
-	github.com/charmbracelet/x/ansi v0.12.0
+	github.com/charmbracelet/x/ansi v0.12.2
 	github.com/clipperhouse/uax29/v2 v2.7.0
-	github.com/dop251/goja v0.0.0-20261212152308-d06156346660
-	github.com/editorconfig/editorconfig-core-go/v2 v2.6.5
+	github.com/dop251/goja v0.0.0-20261224144934-61795315d335
+	github.com/editorconfig/editorconfig-core-go/v2 v2.7.0
 	github.com/go-text/typesetting v0.3.5
-	github.com/y3owk1n/fude/core v0.4.5
-	github.com/y3owk1n/fude/vim v0.4.5
+	github.com/y3owk1n/fude/core v0.4.6
+	github.com/y3owk1n/fude/vim v0.4.6
 	github.com/yuin/goldmark-emoji v1.0.6
 	golang.org/x/image v0.49.0
 )
@@ -25,7 +25,7 @@ require (
 require (
 	github.com/alecthomas/chroma/v2 v2.27.0 // indirect
 	github.com/aymerick/douceur v0.2.0 // indirect
-	github.com/bits-and-blooms/bitset v1.30.0 // indirect
+	github.com/bits-and-blooms/bitset v1.30.1 // indirect
 	github.com/charmbracelet/ultraviolet v0.0.0-20261204153200-39a299002c94 // indirect
 	github.com/charmbracelet/x/exp/slice v0.1.0 // indirect
 	github.com/charmbracelet/x/term v0.2.2 // indirect
@@ -36,8 +36,8 @@ require (
 	github.com/go-sourcemap/sourcemap v2.1.4+incompatible // indirect
 	github.com/google/pprof v0.0.0-20261211224611-a146631e369a // indirect
 	github.com/gorilla/css v1.0.1 // indirect
-	github.com/lucasb-eyer/go-colorful v1.4.1 // indirect
-	github.com/mattn/go-runewidth v0.0.33 // indirect
+	github.com/lucasb-eyer/go-colorful v1.5.0 // indirect
+	github.com/mattn/go-runewidth v0.0.34 // indirect
 	github.com/microcosm-cc/bluemonday v1.0.27 // indirect
 	github.com/muesli/cancelreader v0.2.2 // indirect
 	github.com/rivo/uniseg v0.4.8-0.20261110175422-3a370411ca06 // indirect
