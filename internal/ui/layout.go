@@ -7,6 +7,12 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+// Spread puts left and right at the two ends of a line width cells wide. It truncates left when both don't fit.
+func Spread(left, right string, width int) string {
+	left = ansi.Truncate(left, max(width-ansi.StringWidth(right)-1, 0), "…")
+	return pad(left, width-ansi.StringWidth(right)) + right
+}
+
 // Clip fits view into width x height cells. It cuts long lines but never pads short ones, which leaves slack for
 // emoji that terminals draw wider than measured. It adds empty lines to keep anything below in place.
 func Clip(view string, width, height int) string {

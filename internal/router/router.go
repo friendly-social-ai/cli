@@ -272,12 +272,12 @@ func (r Router) OnTab() bool {
 // brand starts the title line, and tabSeparator goes between its parts.
 const (
 	brand        = "friendly"
-	tabSeparator = "  "
+	tabSeparator = "   "
 )
 
 // title names the current screen, or lists tabs with the current one highlighted.
 func (r Router) title() string {
-	head := ui.AccentStyle.Render(brand)
+	head := ui.BoldStyle.Render(brand)
 	if !r.OnTab() {
 		return head + ui.MutedStyle.Render(" · "+string(r.current))
 	}
@@ -328,9 +328,9 @@ func (r Router) tabLabels() []string {
 	var labels []string
 	for i, tab := range tabs {
 		k := keys.Navigation.Tabs[i].Key()
-		label := ui.MutedStyle.Render("[" + k + "] " + tab.title)
+		label := ui.MutedStyle.Render(k + " " + tab.title)
 		if tab.screen == r.current {
-			label = ui.MutedStyle.Render("["+k+"] ") + ui.AccentStyle.Render(tab.title)
+			label = ui.MutedStyle.Render(k+" ") + ui.AccentStyle.Render(tab.title)
 		}
 
 		if badged, ok := r.screens[tab.screen].(interface{ Badge() string }); ok && badged.Badge() != "" {
@@ -355,9 +355,7 @@ func (r Router) Header() string {
 
 	return lipgloss.NewStyle().
 		Width(r.width).
-		Padding(0, 1).
-		Border(lipgloss.NormalBorder(), false, false, true, false).
-		BorderForeground(ui.ColorBorder).
+		Padding(0, 1, 1, 1).
 		Render(title)
 }
 

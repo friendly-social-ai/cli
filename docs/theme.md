@@ -30,6 +30,6 @@ selection = "#313244"
 | `primary` | accent text, key hints, the selection marker, focused borders, links and headings | `#6E8BFF` | `#0060D0` |
 | `muted` | secondary text, hints and link addresses | `#B4B4B4` | `#646464` |
 | `danger` | errors and confirmations | `#F0715A` | `#C4391D` |
-| `border` | lines under the header and over the footer, input borders and the help panel | `#4E4E4E` | `#C8C8C8` |
+| `border` | input borders and the help panel | `#4E4E4E` | `#C8C8C8` |
 | `selection` | background of the selected item | `#232A3B` | `#E8EDF9` |
 | `visual` | the composer's mode name in visual mode | `#B48CFF` | `#7A3EC8` |

@@ -147,3 +147,22 @@ func inputView(view string, focused bool) string {
 
 	return inputStyle.Render(view)
 }
+
+// Box frames body in a rounded border of color c, with title set into the top border.
+func Box(title, body string, c color.Color) string {
+	border := lipgloss.NewStyle().Foreground(c)
+	rest := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder(), false, true, true, true).
+		BorderForeground(c).
+		Padding(0, 1).
+		Render(body)
+
+	inner := lipgloss.Width(rest) - 2
+	// an empty title still has style codes
+	if lipgloss.Width(title) > 0 {
+		title = " " + ansi.Truncate(title, max(inner-3, 0), "…") + " "
+	}
+
+	fill := strings.Repeat("─", max(inner-1-lipgloss.Width(title), 0))
+	return border.Render("╭─") + title + border.Render(fill+"╮") + "\n" + rest
+}

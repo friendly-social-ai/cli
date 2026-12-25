@@ -282,8 +282,8 @@ func (w Wrapper) keys() []key.Binding {
 // navigationKeys returns bindings of the keys the wrapper handles, described for the footer.
 func (w Wrapper) navigationKeys() []key.Binding {
 	n := keys.Navigation
-	bindings := []key.Binding{keys.Bind("quit", n.Quit), keys.Bind("help", n.Help), keys.Bind("open", n.Open),
-		keys.Bind("down", n.Down), keys.Bind("up", n.Up), keys.Bind("first item", n.First),
+	bindings := []key.Binding{keys.Bind("quit", n.Quit), keys.Bind("help", n.Help),
+		keys.Bind("open", n.Open), keys.Bind("down", n.Down), keys.Bind("up", n.Up), keys.Bind("first item", n.First),
 		keys.Bind("last item", n.Last), keys.Bind("half page down", n.HalfPageDown),
 		keys.Bind("half page up", n.HalfPageUp)}
 	if w.model.OnTab() {
@@ -330,19 +330,35 @@ func isShortcut(msg tea.KeyPressMsg, bindings []key.Binding) bool {
 	return false
 }
 
-func renderKeys(bindings []key.Binding) string {
-	var hints []string
+// renderKeys renders hints of the enabled bindings that fit whole into width, up to limit of them.
+func renderKeys(bindings []key.Binding, width, limit int) string {
+	line := ""
 	for _, binding := range bindings {
-		if binding.Enabled() {
-			hints = append(hints, binding.Help().Key+" "+ui.MutedStyle.Render(binding.Help().Desc))
+		if !binding.Enabled() || limit == 0 {
+			continue
 		}
+
+		hint := binding.Help().Key + " " + ui.MutedStyle.Render(binding.Help().Desc)
+		if line != "" {
+			hint = keySeparator + hint
+		}
+
+		if lipgloss.Width(line)+lipgloss.Width(hint) > width {
+			break
+		}
+
+		line += hint
+		limit--
 	}
 
-	return strings.Join(hints, keySeparator)
+	return line
 }
 
 // keySeparator goes between key hints.
-var keySeparator = ui.MutedStyle.Render(" · ")
+const keySeparator = "   "
+
+// hintLimit is the most screen actions the footer names. The help lists them all.
+const hintLimit = 5
 
 // helpKeys returns the sections of the help panel: keys of the current screen, moves, and keys of the app.
 func (w Wrapper) helpKeys() []helpSection {
@@ -455,31 +471,31 @@ func (w Wrapper) helpView(width, height int) string {
 		lines = append(lines[start:start+rows], "", ui.MutedStyle.Render(indicator))
 	}
 
-	body := lipgloss.NewStyle().Padding(1, 2).Render(strings.Join(lines, "\n"))
-	border := lipgloss.NewStyle().Foreground(ui.ColorBorder)
-	// the top border is drawn here to hold the title, and the style draws the other three sides
-	inner := lipgloss.Width(body)
-	title := " " + ansi.Truncate(w.model.Name(), max(inner-3, 0), "…") + " "
-	top := border.Render("╭─") + ui.BoldStyle.Render(title) +
-		border.Render(strings.Repeat("─", max(inner-1-lipgloss.Width(title), 0))+"╮")
-	rest := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder(), false, true, true, true).
-		BorderForeground(ui.ColorBorder).
-		Render(body)
-
-	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, top+"\n"+rest)
+	body := lipgloss.NewStyle().Padding(1, 1).Render(strings.Join(lines, "\n"))
+	box := ui.Box(ui.BoldStyle.Render(w.model.Name()), body, ui.ColorBorder)
+	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)
 }
 
+// footer renders one line of key hints under a blank one, with the position in the list at the right end.
 func (w Wrapper) footer() string {
-	// tail stays visible when the rest of hints is cut to the width
-	var hints, tail string
+	var position string
+	if i, n := w.model.Position(); n > 0 && !w.help {
+		position = ui.MutedStyle.Render(fmt.Sprintf("%d/%d", i, n))
+	}
+
+	room := w.width - 2
+	if position != "" {
+		room -= lipgloss.Width(position) + 2
+	}
+
+	var hints string
 	switch {
 	case w.help:
-		hints = renderKeys([]key.Binding{keys.Hint("close", keys.Navigation.Help.Key()+" / "+keys.Common.Cancel.Key())})
+		hints = renderKeys([]key.Binding{keys.Hint("close", keys.Navigation.Help.Key()+" / "+keys.Common.Cancel.Key())}, room, 1)
 	case w.pending != "":
 		// a pending sequence has no timeout, as in vim, so the footer shows what completes it
-		hints = ui.AccentStyle.Render(w.pending) + ui.MutedStyle.Render(" pending") + keySeparator +
-			renderKeys(w.completions(w.pending))
+		pending := ui.AccentStyle.Render(w.pending) + ui.MutedStyle.Render(" pending") + keySeparator
+		hints = pending + renderKeys(w.completions(w.pending), room-lipgloss.Width(pending), -1)
 	case w.typing:
 		// only keys that can't be text work while typing
 		var bindings []key.Binding
@@ -489,42 +505,22 @@ func (w Wrapper) footer() string {
 			}
 		}
 
-		hints = renderKeys(bindings)
+		hints = renderKeys(bindings, room, -1)
 	default:
-		hints = renderKeys(w.keys())
-		tail = renderKeys([]key.Binding{keys.Bind("help", keys.Navigation.Help)})
-	}
-
-	// the position in the list goes to the right end, like the status in the header
-	var position string
-	if i, n := w.model.Position(); n > 0 && !w.help {
-		position = ui.MutedStyle.Render(fmt.Sprintf("%d/%d", i, n))
-	}
-
-	room := w.width - 2
-	if tail != "" {
-		room -= lipgloss.Width(tail) + lipgloss.Width(keySeparator)
+		// the way to every other key stays visible when the hints don't all fit
+		tail := renderKeys([]key.Binding{keys.Bind("help", keys.Navigation.Help)}, room, 1)
+		hints = renderKeys(w.keys(), room-lipgloss.Width(tail)-lipgloss.Width(keySeparator), hintLimit)
+		if hints != "" {
+			hints += keySeparator
+		}
+		hints += tail
 	}
 
 	if position != "" {
-		room -= lipgloss.Width(position) + 2
+		hints = ui.Spread(hints, position, w.width-2)
 	}
 
-	hints = ansi.Truncate(hints, max(room, 0), "…")
-	if hints != "" && tail != "" {
-		hints += keySeparator
-	}
-	hints += tail
-	if position != "" {
-		hints += strings.Repeat(" ", max(w.width-2-lipgloss.Width(hints)-lipgloss.Width(position), 2)) + position
-	}
-
-	return lipgloss.NewStyle().
-		Width(w.width).
-		Padding(0, 1).
-		Border(lipgloss.NormalBorder(), true, false, false, false).
-		BorderForeground(ui.ColorBorder).
-		Render(hints)
+	return "\n" + ansi.Truncate(" "+hints, w.width, "")
 }
 
 func (w Wrapper) View() tea.View {
@@ -546,13 +542,15 @@ func (w Wrapper) content() string {
 	}
 
 	footer := w.footer()
+	height := w.height - lipgloss.Height(footer)
 	content := w.model.View()
 	if w.help {
 		header := w.model.Header()
 		content = header + "\n" + w.helpView(w.width, w.height-lipgloss.Height(header)-lipgloss.Height(footer))
 	}
 
-	return ui.Clip(ui.SplitConjuncts(content), w.width, w.height-lipgloss.Height(footer)) + "\n" + footer
+	content = ui.Clip(ui.SplitConjuncts(content), w.width, height)
+	return content + "\n" + footer
 }
 
 // tooSmall reports whether the terminal is smaller than the layout fits.

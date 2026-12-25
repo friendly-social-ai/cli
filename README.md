@@ -34,6 +34,7 @@ make run
 
 ## Nice supports
 
+- The footer shows only the most used keys, and `?` lists all of them.
 - Images render in Ghostty and Kitty, also inside tmux with `allow-passthrough` on. With a low resolution fallback.
 - The composer has Vim keys, from [fude](https://github.com/y3owk1n/fude). It opens in insert mode, and `esc` in normal mode closes it. `:w` posts the draft, `:q` closes and keeps it, and `:q!` throws it away.
 - Pasting an image reads the clipboard with `osascript` on macOS, and `wl-paste` or `xclip` on Linux.
