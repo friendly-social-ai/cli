@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -38,6 +39,8 @@ type Wrapper struct {
 	pending string
 	// choice is the index of the selected entry while the screen offers a menu
 	choice int
+	// unknown is the last pressed key if it did nothing. The footer names it.
+	unknown string
 
 	width  int
 	height int
@@ -209,6 +212,7 @@ func (w Wrapper) update(msg tea.Msg) (Wrapper, tea.Cmd) {
 		}
 
 		k := msg.String()
+		w.unknown = ""
 		if w.help {
 			switch {
 			case keys.Navigation.Help.Matches(k) || keys.Common.Cancel.Matches(k):
@@ -293,7 +297,18 @@ func (w Wrapper) press(k string) (Wrapper, tea.Cmd) {
 	}
 
 	// remaining keys are screen actions, like back. Raw keys reach the model only while typing.
+	if !w.known(k) {
+		w.unknown = k
+	}
+
 	return w.act(k)
+}
+
+// known reports whether k does something on the current screen. esc always counts, even when nothing is open to close.
+func (w Wrapper) known(k string) bool {
+	return k == "esc" || slices.ContainsFunc(append(w.navigationKeys(), w.keys()...), func(binding key.Binding) bool {
+		return slices.Contains(binding.Keys(), k)
+	})
 }
 
 // act sends key k to the actions of the current screen.
@@ -540,7 +555,12 @@ func (w Wrapper) footer() string {
 	default:
 		// the way to every other key stays visible when the hints don't all fit
 		tail := renderKeys([]key.Binding{keys.Bind("help", keys.Navigation.Help)}, room, 1)
-		hints = renderKeys(w.keys(), room-lipgloss.Width(tail)-lipgloss.Width(keySeparator), hintLimit)
+		if w.unknown != "" {
+			hints = ansi.Truncate(w.unknown+ui.MutedStyle.Render(" does nothing here"), max(room-lipgloss.Width(tail)-lipgloss.Width(keySeparator), 0), "…")
+		} else {
+			hints = renderKeys(w.keys(), room-lipgloss.Width(tail)-lipgloss.Width(keySeparator), hintLimit)
+		}
+
 		if hints != "" {
 			hints += keySeparator
 		}
