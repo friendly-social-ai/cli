@@ -163,7 +163,7 @@ var Community = struct {
 	PreviousReply: define("community", "previous_reply", "K"),
 	Root:          define("community", "root", "H"),
 	Menu:          define("community", "menu", "ctrl+o"),
-	Post:          define("community", "post", "alt+enter"),
+	Post:          define("community", "post", "alt+enter", "ctrl+s"),
 	Preview:       define("community", "preview", "p"),
 	Attach:        define("community", "attach", "a"),
 	PasteImage:    define("community", "paste_image", "v"),

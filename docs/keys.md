@@ -29,7 +29,7 @@ delete = []               # unbinds the action
 - Sequences don't work while you type, in the composer and in forms.
 - `navigation` and `common` actions need at least one key. Other actions can be unbound with `[]`.
 - Keys the composer and forms use while you type must not be text, so pick one with `ctrl` or `alt`. The composer's `cancel` works only in normal mode, so `esc` leaves insert mode first.
-- If your keymap gives `:` or `ctrl+k` to another action on the same screen, the default action
+- If your keymap gives `:`, `ctrl+k` or `ctrl+s` to another action on the same screen, the default action
   loses that key. These defaults are newer than the others.
 - `ctrl+c` always quits. `quit` asks first when you would lose something you wrote.
 
@@ -73,7 +73,7 @@ screen, or a screen key that a navigation key would take first. Nothing from the
 | | `previous_reply` | `K` |
 | | `root` | `H` |
 | | `menu` | `ctrl+o` |
-| | `post` | `alt+enter` |
+| | `post` | `alt+enter`, `ctrl+s` |
 | | `preview` | `p` |
 | | `attach` | `a` |
 | | `paste_image` | `v` |

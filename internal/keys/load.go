@@ -63,7 +63,7 @@ func Load(path string) error {
 	listed := len(chosen)
 	user := maps.Clone(chosen)
 	for a, added := range map[*Action][]string{
-		Navigation.Palette: {":", "ctrl+k"},
+		Navigation.Palette: {":", "ctrl+k"}, Community.Post: {"ctrl+s"},
 	} {
 		if _, ok := user[a]; ok {
 			continue
