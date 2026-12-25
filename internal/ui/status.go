@@ -7,8 +7,8 @@ import (
 )
 
 const (
-	// noticeTime is how long a notice stays in the status
-	noticeTime = 4 * time.Second
+	// NoticeTime is how long a notice stays in the status. The user can undo a sent post for as long.
+	NoticeTime = 4 * time.Second
 	// busyDelay is how long work goes on before the status shows it, so quick work doesn't flicker
 	busyDelay = 150 * time.Millisecond
 )
@@ -56,9 +56,19 @@ func (s *Status) Done() {
 // Notice tells for a few seconds that something worked. The command it returns clears the text then, unless something else
 // replaced it.
 func (s *Status) Notice(text string) tea.Cmd {
-	s.Set(AccentStyle.Render("✓ ") + MutedStyle.Render(text))
+	return s.brief(AccentStyle.Render("✓ ") + MutedStyle.Render(text))
+}
+
+// Undoable tells what is about to happen for as long as the user can undo it.
+func (s *Status) Undoable(text string) tea.Cmd {
+	return s.brief(MutedStyle.Render(text))
+}
+
+// brief shows text until NoticeTime is over.
+func (s *Status) brief(text string) tea.Cmd {
+	s.Set(text)
 	gen := s.gen
-	return tea.Tick(noticeTime, func(time.Time) tea.Msg {
+	return tea.Tick(NoticeTime, func(time.Time) tea.Msg {
 		return ExpireMsg{status: s, gen: gen}
 	})
 }

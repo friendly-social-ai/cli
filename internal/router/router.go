@@ -242,6 +242,18 @@ func (r Router) Unsaved() bool {
 	return false
 }
 
+// Sending reports whether something the user sent isn't on the server yet. Only screens with a Sending method send
+// after the user moved on.
+func (r Router) Sending() bool {
+	for _, s := range r.screens {
+		if holder, ok := s.(interface{ Sending() bool }); ok && holder.Sending() {
+			return true
+		}
+	}
+
+	return false
+}
+
 // Typing reports whether the current screen takes typed text. Only screens with a Typing method can.
 func (r Router) Typing() bool {
 	holder, ok := r.screens[r.current].(interface{ Typing() bool })

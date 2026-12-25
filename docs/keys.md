@@ -29,9 +29,10 @@ delete = []               # unbinds the action
 - Sequences don't work while you type, in the composer and in forms.
 - `navigation` and `common` actions need at least one key. Other actions can be unbound with `[]`.
 - Keys the composer and forms use while you type must not be text, so pick one with `ctrl` or `alt`. The composer's `cancel` works only in normal mode, so `esc` leaves insert mode first.
-- If your keymap gives `:`, `ctrl+k`, `+`, `ctrl+s`, `J` or `K` to another action on the same screen, the default action
-  loses that key. These defaults are newer than the others.
-- `ctrl+c` always quits. `quit` asks first when you would lose something you wrote.
+- If your keymap gives `:`, `ctrl+k`, `+`, `ctrl+s`, `J`, `K` or `z` to another action on the same screen, the default
+  action loses that key. These defaults are newer than the others.
+- `ctrl+c` always quits. `quit` asks first when you would lose something you wrote. Both keys wait until
+  everything you sent is on the server. Press `ctrl+c` again to quit without waiting.
 
 A file with mistakes stops the app before it starts and lists every mistake. Examples are a key used twice on one
 screen, or a screen key that a navigation key would take first. Nothing from the file applies until you fix it.
@@ -63,6 +64,7 @@ screen, or a screen key that a navigation key would take first. Nothing from the
 | | `filter` | `/` |
 | | `pane_down` | `J` |
 | | `pane_up` | `K` |
+| | `undo` | `z` |
 | `community` | `new_post` | `n` |
 | | `reply` | `r` |
 | | `react` | `+` |

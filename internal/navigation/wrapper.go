@@ -41,6 +41,8 @@ type Wrapper struct {
 	pending string
 	// quitting is true while the app asks whether to quit and lose typed text
 	quitting bool
+	// leaving is true while the app waits to quit until everything is sent
+	leaving bool
 	// choice is the index of the selected entry while the screen offers a menu
 	choice int
 	// unknown is the last pressed key if it did nothing. The footer names it.
@@ -206,6 +208,18 @@ func (w Wrapper) update(msg tea.Msg) (Wrapper, tea.Cmd) {
 		}
 
 		return w, tea.Batch(cmds...)
+	case screen.SentMsg:
+		if !w.leaving {
+			return w, nil
+		}
+
+		// show the screen with the error
+		if msg.Err != nil {
+			w.leaving = false
+			return w, screen.Send(screen.ChangeMsg{NewType: msg.From})
+		}
+
+		return w.leave()
 	case ui.ClickedMsg:
 		// a click on the selected item works like enter
 		if msg.Again && !w.typing {
@@ -219,15 +233,21 @@ func (w Wrapper) update(msg tea.Msg) (Wrapper, tea.Cmd) {
 		return w, nil
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
-			return w, tea.Quit
+			// a second ctrl+c doesn't wait
+			if w.leaving {
+				return w, tea.Quit
+			}
+
+			return w.leave()
 		}
 
 		k := msg.String()
+		w.leaving = false
 		w.unknown = ""
 		if w.quitting {
 			w.quitting = false
 			if keys.Common.Confirm.Matches(k) {
-				return w, tea.Quit
+				return w.leave()
 			}
 
 			return w, nil
@@ -321,14 +341,26 @@ func (w Wrapper) press(k string) (Wrapper, tea.Cmd) {
 	return w.act(k)
 }
 
-// quit quits, or asks first when that loses typed text. ctrl+c never asks.
+// quit leaves, or asks first when that loses typed text. ctrl+c never asks.
 func (w Wrapper) quit() (Wrapper, tea.Cmd) {
 	if w.model.Unsaved() {
 		w.quitting = true
 		return w, nil
 	}
 
-	return w, tea.Quit
+	return w.leave()
+}
+
+// leave quits once the screens have nothing left to send. What still waits for an undo goes out now.
+func (w Wrapper) leave() (Wrapper, tea.Cmd) {
+	if !w.model.Sending() {
+		return w, tea.Quit
+	}
+
+	w.leaving = true
+	var cmd tea.Cmd
+	w.model, cmd = w.model.Update(router.BroadcastMsg{Inner: screen.FlushMsg{}})
+	return w, cmd
 }
 
 // known reports whether k does something on the current screen. esc always counts, even when nothing is open to close.
@@ -575,6 +607,8 @@ func (w Wrapper) footer() string {
 	switch {
 	case w.help:
 		hints = renderKeys([]key.Binding{keys.Hint("close", keys.Navigation.Help.Key()+" / "+keys.Common.Cancel.Key())}, room, 1)
+	case w.leaving:
+		hints = ui.MutedStyle.Render("quitting once it's sent") + keySeparator + renderKeys([]key.Binding{keys.Hint("quit now", "ctrl+c")}, room, 1)
 	case w.palette != nil, w.question() != "":
 		// the palette and the question show their own keys
 	case w.pending != "":

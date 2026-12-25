@@ -2,6 +2,7 @@ package screen
 
 import (
 	tea "charm.land/bubbletea/v2"
+	"git.getfriend.ly/ai/cli/internal/keys"
 	sdk "git.getfriend.ly/ai/golang-sdk"
 )
 
@@ -30,6 +31,28 @@ type FacesMsg struct{}
 
 // PollMsg reaches every screen at the refresh the user sets, to check for new posts and activity.
 type PollMsg struct{}
+
+// SelfMsg reaches every screen when the profile of the logged in user loads or changes.
+type SelfMsg struct{ Self *sdk.UserDetails }
+
+// FlushMsg reaches every screen when the user quits, to send now what waits for an undo.
+type FlushMsg struct{}
+
+// SentMsg reports that something the screen From was sending is on the server, or failed with Err.
+type SentMsg struct {
+	From Type
+	Err  error
+}
+
+// UndoHint names the undo key for a notice, or returns "" when the keymap leaves it without a key.
+func UndoHint() string {
+	k := keys.Common.Undo.Key()
+	if k == "" {
+		return ""
+	}
+
+	return " · " + k + " to undo"
+}
 
 // ReselectMsg reaches a tab screen when the user picks its tab while already on it, to go back to its first view.
 type ReselectMsg struct{}

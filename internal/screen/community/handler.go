@@ -107,18 +107,10 @@ type (
 		post sdk.CommunityPostId
 		page *sdk.Cursor[sdk.CommunityPostReply]
 	}
-	// doneMsg reports a finished post, reply or edit. posted is the new post, if any. On err the draft stays to try again.
-	// draft is the id of the sent draft, and edited the post an edit changed.
+	// doneMsg reports a saved edit of post edited. On err the composer stays to try again.
 	doneMsg struct {
-		posted *sdk.CommunityPost
-		draft  sdk.CommunityPostId
 		edited *sdk.CommunityPostId
 		err    error
-	}
-	// reactedMsg reports that replying with emoji finished, or failed with err.
-	reactedMsg struct {
-		emoji string
-		err   error
 	}
 	// openedMsg reports that an image was opened in the image viewer.
 	openedMsg struct{}
@@ -182,7 +174,9 @@ type Screen struct {
 	hideImages bool
 	markdown   *ui.Markdown
 	user       *sdk.Authorization
-	mode       mode
+	// self is the profile of user, nil until it loads
+	self *sdk.UserDetails
+	mode mode
 
 	posts []sdk.CommunityPost
 	next  *sdk.CursorId
@@ -244,7 +238,11 @@ type Screen struct {
 	// private makes a new post visible only to its owner and the users it mentions. It stays with the draft, and counts
 	// only while the draft mentions someone.
 	private bool
-	// submitting is true while the draft posts. The composer takes no keys while it posts or an upload runs.
+	// outbox holds the posts and replies that aren't on the server yet, oldest first. queued counts them to number the
+	// next one.
+	outbox []outgoing
+	queued int64
+	// submitting is true while an edit saves. The composer takes no keys while it saves or an upload runs.
 	submitting bool
 	// files are completions of the path typed into the attach prompt, and fileInfo describes the file it points to.
 	// The prompt starts in attachDir, the directory of the last attached file.
@@ -386,6 +384,11 @@ func (s *Screen) peek() tea.Cmd {
 
 // rest sends a message when the cursor has been on post for a while.
 func (s Screen) rest(post sdk.CommunityPostId) tea.Cmd {
+	// the server doesn't know a post that is still sending
+	if post.Value() < 0 {
+		return nil
+	}
+
 	return tea.Tick(screen.RestTime, func(time.Time) tea.Msg {
 		return router.TargetMsg{Type: screen.TypeCommunity, Inner: restedMsg{post: post}}
 	})
@@ -479,42 +482,65 @@ func (s Screen) loadReplies() tea.Cmd {
 	})
 }
 
-func (s Screen) submit() tea.Cmd {
+// submit saves the edit, or sends the draft and closes the composer. The new post or reply gets selected.
+func (s *Screen) submit() tea.Cmd {
+	if s.user == nil {
+		return nil
+	}
+
 	rich := s.draft()
-
-	if s.mode == modeList {
-		private := s.privatePost()
-		return s.request("posting", func() (tea.Msg, error) {
-			if private {
-				posted, err := s.service.postPrivate(s.user, rich)
-				return doneMsg{posted: posted, draft: s.drafting, err: err}, nil
-			}
-
-			posted, err := s.service.post(s.user, rich, nil, false)
-			return doneMsg{posted: posted, draft: s.drafting, err: err}, nil
-		})
+	if _, err := payload(rich); err != nil {
+		return screen.Send(failedMsg{err: err})
 	}
 
 	if id := s.editing; id != nil {
+		s.submitting = true
+		s.unfocusComposer()
 		return s.request("saving", func() (tea.Msg, error) {
 			return doneMsg{edited: id, err: s.service.edit(s.user, *id, rich)}, nil
 		})
 	}
 
-	replyTo, continueThread := s.replyTo.Descriptor(), s.threadEnd() && len(s.replies) == 0
-	return s.request("replying", func() (tea.Msg, error) {
-		posted, err := s.service.post(s.user, rich, &replyTo, continueThread)
-		return doneMsg{posted: posted, draft: s.drafting, err: err}, nil
-	})
+	var o outgoing
+	if s.mode == modePost {
+		replyTo := s.replyTo
+		o.replyTo, o.thread, o.continueThread = &replyTo, s.details.Post.Id, s.continues()
+	}
+
+	o.post.Private = s.privatePost()
+	s.forgetDraft(s.drafting)
+	s.content.field.SetValue("")
+	s.closeComposer()
+	cmd := s.queue(o, rich)
+	if s.mode == modePost {
+		s.content.thread.Select(s.content.thread.Len() - 1)
+	} else {
+		s.content.feed.Select(0)
+	}
+
+	return tea.Batch(cmd, s.peek())
 }
 
 // react sends emoji as a reply to replyTo. A draft in the composer stays.
-func (s Screen) react(emoji string, continueThread bool) tea.Cmd {
-	replyTo := s.replyTo.Descriptor()
-	return s.request("replying", func() (tea.Msg, error) {
-		_, err := s.service.post(s.user, sdk.RichDetails{Markdown: emoji}, &replyTo, continueThread)
-		return reactedMsg{emoji: emoji, err: err}, nil
-	})
+func (s *Screen) react(emoji string) tea.Cmd {
+	replyTo := s.replyTo
+	o := outgoing{replyTo: &replyTo, thread: replyTo.Id, reaction: true}
+	if s.mode == modePost {
+		o.thread, o.continueThread = s.details.Post.Id, s.continues()
+	}
+
+	return s.queue(o, sdk.RichDetails{Markdown: emoji})
+}
+
+// answers returns the number of replies to the opened post, with the ones that are still sending.
+func (s Screen) answers() int {
+	_, replies, _ := s.thread()
+	return len(replies)
+}
+
+// continues reports whether the reply is the next post of the thread and not a split.
+func (s Screen) continues() bool {
+	return s.threadEnd() && s.answers() == 0
 }
 
 // threadEnd reports whether the reply goes to the opened post and that post has parents, as the web checks before
@@ -562,22 +588,30 @@ func (s Screen) shown() ([]sdk.CommunityPost, int) {
 	}
 
 	var posts []sdk.CommunityPost
-	for _, reply := range s.replies {
+	_, replies, _ := s.thread()
+	for _, reply := range replies {
 		posts = append(posts, reply.Posts()...)
 	}
 
 	return posts, 1
 }
 
-// listed returns posts of the list that match the filter by author or text.
+// listed returns posts of the list that match the filter by author or text. New posts that are still sending come first.
 func (s Screen) listed() []sdk.CommunityPost {
+	all := s.posts
+	for _, o := range s.outbox {
+		if o.replyTo == nil {
+			all = append([]sdk.CommunityPost{o.post}, all...)
+		}
+	}
+
 	// every post matches an empty query, and matching runs regexes over each post
 	if s.content.filter.Query() == "" {
-		return s.posts
+		return all
 	}
 
 	var posts []sdk.CommunityPost
-	for _, post := range s.posts {
+	for _, post := range all {
 		author, _ := metaParts(post)
 		if s.content.filter.Match(author + " " + FirstLine(post)) {
 			posts = append(posts, post)
@@ -732,17 +766,25 @@ func (s *Screen) clearNewUnread(id sdk.CommunityPostId) {
 	}
 }
 
-// thread returns the post that the thread shows and its replies: the opened post, or else the previewed one. ok is
-// false when there is none.
+// thread returns the post that the thread shows and its replies: the opened post, or else the previewed one. Replies
+// that are still sending come last. ok is false when there is none.
 func (s Screen) thread() (post sdk.CommunityPost, replies []sdk.CommunityPostReply, ok bool) {
 	switch {
 	case s.mode == modePost:
-		return s.details.Post, s.replies, true
+		post, replies = s.details.Post, s.replies
 	case s.peeked != nil:
-		return s.peeked.Post, s.peeked.Replies.Data, true
+		post, replies = s.peeked.Post, s.peeked.Replies.Data
+	default:
+		return sdk.CommunityPost{}, nil, false
 	}
 
-	return sdk.CommunityPost{}, nil, false
+	for _, o := range s.outbox {
+		if o.replyTo != nil && o.thread == post.Id {
+			replies = append(slices.Clone(replies), sdk.CommunityPostReply{Type: "single", Post: &o.post})
+		}
+	}
+
+	return post, replies, true
 }
 
 // threadMedia returns the images and display math of the posts in the thread.
@@ -1094,7 +1136,8 @@ func (s *Screen) up(i int) tea.Cmd {
 func (s Screen) replyStarts() []int {
 	starts := []int{0}
 	next := 1
-	for _, reply := range s.replies {
+	_, replies, _ := s.thread()
+	for _, reply := range replies {
 		starts = append(starts, next)
 		next += len(reply.Posts())
 	}
@@ -1328,7 +1371,12 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 
 		return s, tea.Batch(raw(placed.String()), peek)
 	case auth.LogoutMsg:
-		s.user = nil
+		var sending tea.Cmd
+		if !msg.Expired {
+			sending = s.flush()
+		}
+
+		s.user, s.self, s.outbox = nil, nil, nil
 		s.mode = modeList
 		s.stack, s.from = nil, ""
 		s.peeked = nil
@@ -1346,7 +1394,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.content.filter.Clear()
 		s.content.feed.Reset()
 		s.content.thread.Reset()
-		return s, raw(freed)
+		return s, tea.Batch(raw(freed), sending)
 	case auth.LoginMsg:
 		s.user = msg.User
 		s.mode = modeList
@@ -1369,7 +1417,11 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		for _, post := range msg.page.Data {
 			i, ok := known[post.Id]
 			if !ok {
-				s.fresh++
+				// a post the user just sent may arrive here first
+				if !s.owns(post) {
+					s.fresh++
+				}
+
 				continue
 			}
 
@@ -1427,6 +1479,10 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 
 		return s, s.loadList(s.next)
 	case OpenMsg:
+		if unsent(msg.Post) {
+			return s, nil
+		}
+
 		switch {
 		case s.mode == modeList || msg.From != "":
 			// a post opened from the feed or from another screen starts a new thread
@@ -1533,14 +1589,13 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		}
 
 		s.replyTo = *s.reactTo
-		end := s.threadEnd()
-		if end && len(s.replies) == 1 && s.reaction == "" {
+		if s.threadEnd() && s.answers() == 1 && s.reaction == "" {
 			s.reaction = msg.emoji
 			return s, nil
 		}
 
 		s.reactTo, s.reaction = nil, ""
-		return s, s.react(msg.emoji, end && len(s.replies) == 0)
+		return s, s.react(msg.emoji)
 	case newPostMsg:
 		var left tea.Cmd
 		if s.mode == modePost {
@@ -1779,19 +1834,33 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		return s, nil
 	case submitMsg:
 		// a second reply to a post in a thread starts a new one, so it asks first
-		if s.threadEnd() && len(s.replies) == 1 && !s.confirmThread {
+		if s.threadEnd() && s.answers() == 1 && !s.confirmThread {
 			s.confirmThread = true
 			return s, nil
 		}
 
 		s.confirmThread = false
-		cmd := s.submit()
-		if cmd != nil {
-			s.submitting = true
-			s.unfocusComposer()
+		return s, s.submit()
+	case undoMsg:
+		if !s.undoable() {
+			return s, nil
 		}
 
-		return s, cmd
+		return s, s.undo()
+	case heldMsg:
+		i := slices.IndexFunc(s.outbox, func(o outgoing) bool { return o.post.Id == msg.id && o.held })
+		if i < 0 {
+			return s, nil
+		}
+
+		return s, s.send(i)
+	case screen.FlushMsg:
+		return s, s.flush()
+	case sentMsg:
+		return s, s.sent(msg)
+	case screen.SelfMsg:
+		s.self = msg.Self
+		return s, nil
 	case listMsg:
 		s.loadingMore = false
 		s.content.status.Done()
@@ -1864,42 +1933,16 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			return s, s.focusComposer()
 		}
 
-		if msg.edited == nil {
-			s.forgetDraft(msg.draft)
-		}
-
-		// the user may have left while it was sending, and write something else by now
+		// the user may have left while it was saving, and write something else by now
 		var focus tea.Cmd
-		if s.editing == msg.edited && (msg.edited != nil || s.drafting == msg.draft) {
-			s.content.field.SetValue("")
+		if s.editing == msg.edited {
 			s.closeComposer()
 		} else {
 			focus = s.focusComposer()
 		}
 
-		// a new post or reply gets selected once it loads
-		if msg.posted != nil {
-			s.pending = &msg.posted.Id
-		}
-
-		what := "reply sent"
-		switch {
-		case msg.edited != nil:
-			what = "saved"
-		case msg.draft == (sdk.CommunityPostId{}):
-			what = "posted"
-		}
-
 		cmd := s.reload()
-		return s, tea.Batch(focus, cmd, s.content.status.Notice(what))
-	case reactedMsg:
-		if msg.err != nil {
-			s.content.status.Set(ui.DangerStyle.Render(screen.ErrorText(msg.err)))
-			return s, nil
-		}
-
-		cmd := s.reload()
-		return s, tea.Batch(cmd, s.content.status.Notice("sent "+msg.emoji))
+		return s, tea.Batch(focus, cmd, s.content.status.Notice("saved"))
 	case deletedMsg:
 		s.deleting = false
 		if msg.err != nil {

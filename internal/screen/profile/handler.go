@@ -474,7 +474,9 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 
 		s.self = msg.self
 		s.stopEditing()
-		return s, s.content.status.Notice("profile saved")
+		return s, tea.Batch(
+			s.content.status.Notice("profile saved"),
+			screen.Send(router.BroadcastMsg{Inner: screen.SelfMsg{Self: msg.self}}))
 	case inviteMsg:
 		s.content.status.Busy(map[bool]string{false: "creating invite", true: "revoking invite"}[msg.revoke])
 		current := s.user
@@ -661,13 +663,14 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		}
 
 		s.self, s.friends = msg.self, msg.friends
+		self := screen.Send(router.BroadcastMsg{Inner: screen.SelfMsg{Self: msg.self}})
 		s.content.friends.Reset(s.friendItems()...)
 		s.content.status.Set("")
 		if msg.friendsErr != nil {
 			s.content.status.Set(ui.DangerStyle.Render(screen.ErrorText(msg.friendsErr)))
 		}
 
-		return s, nil
+		return s, self
 	case screen.ShownMsg:
 		return s, s.reloadFriends()
 	case friendsMsg:

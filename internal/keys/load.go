@@ -64,7 +64,7 @@ func Load(path string) error {
 	user := maps.Clone(chosen)
 	for a, added := range map[*Action][]string{
 		Navigation.Palette: {":", "ctrl+k"}, Community.React: {"+"}, Community.Post: {"ctrl+s"},
-		Common.PaneDown: {"J"}, Common.PaneUp: {"K"},
+		Common.PaneDown: {"J"}, Common.PaneUp: {"K"}, Common.Undo: {"z"},
 	} {
 		if _, ok := user[a]; ok {
 			continue
@@ -199,9 +199,9 @@ func scopes() []scope {
 	return []scope{
 		{"navigation", false, Handled()},
 		{"community list", false, []*Action{m.Copy, m.Author, m.NewPost, m.React, c.Filter, c.Refresh, c.Cancel,
-			c.PaneDown, c.PaneUp}},
+			c.PaneDown, c.PaneUp, c.Undo}},
 		{"community post", false, []*Action{m.Links, m.NextReply, m.PreviousReply, m.Copy, m.Author, c.Refresh,
-			m.Reply, m.React, m.Edit, m.Delete, m.Share, n.Back, c.Cancel, m.Root}},
+			m.Reply, m.React, m.Edit, m.Delete, m.Share, n.Back, c.Cancel, m.Root, c.Undo}},
 		{"community links", false, []*Action{m.Copy, c.Cancel}},
 		{"community menu", false, []*Action{m.Preview, m.Attach, m.PasteImage, m.Private, m.Discard, c.Cancel, m.Menu}},
 		{"community preview", false, []*Action{c.Cancel, m.Preview, m.Post}},

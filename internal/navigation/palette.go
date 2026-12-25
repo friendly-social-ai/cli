@@ -111,7 +111,9 @@ func (w Wrapper) updatePalette(msg tea.Msg) (Wrapper, tea.Cmd, bool) {
 		k := msg.String()
 		switch {
 		case k == "ctrl+c":
-			return w, tea.Quit, true
+			w.palette = nil
+			w, cmd := w.leave()
+			return w, cmd, true
 		case keys.Common.Cancel.Matches(k), keys.Navigation.Palette.Matches(k):
 			w.palette = nil
 			return w, nil, true

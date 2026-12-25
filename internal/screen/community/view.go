@@ -237,8 +237,13 @@ func (s Screen) feedActions() []ui.Action {
 
 	var actions []ui.Action
 	post, ok := s.selected()
+	ok = ok && !unsent(post)
 	if ok {
 		actions = append(actions, ui.Action{Key: keys.Bind("read", keys.Navigation.Open)})
+	}
+
+	if s.undoable() {
+		actions = append(actions, ui.Action{Key: keys.Bind("undo", keys.Common.Undo), Msg: undoMsg{}})
 	}
 
 	actions = append(actions, ui.Action{Key: keys.Bind(write, keys.Community.NewPost), Msg: composeMsg{}})
@@ -264,9 +269,18 @@ func (s Screen) threadActions() []ui.Action {
 		write = "continue draft"
 	}
 
-	actions := []ui.Action{{Key: keys.Bind(write, keys.Community.Reply), Msg: composeMsg{}}}
+	post, _ := s.cursorPost()
+	var actions []ui.Action
+	if !unsent(post) {
+		actions = append(actions, ui.Action{Key: keys.Bind(write, keys.Community.Reply), Msg: composeMsg{}})
+	}
+
+	if s.undoable() {
+		actions = append(actions, ui.Action{Key: keys.Bind("undo", keys.Common.Undo), Msg: undoMsg{}})
+	}
+
 	first := s.content.thread.Cursor() == 0
-	if !first {
+	if !first && !unsent(post) {
 		actions = append(actions, ui.Action{Key: keys.Bind("open", keys.Navigation.Open)})
 	}
 
@@ -282,8 +296,7 @@ func (s Screen) threadActions() []ui.Action {
 		actions = append(actions, ui.Action{Key: keys.Bind("to root", keys.Community.Root), Msg: rootMsg{}})
 	}
 
-	post, _ := s.cursorPost()
-	if s.owns(post) && !post.Deleted() {
+	if s.owns(post) && !post.Deleted() && !unsent(post) {
 		actions = append(actions, ui.Action{Key: keys.Bind("edit", keys.Community.Edit), Msg: editMsg{}})
 		if !s.deleting {
 			actions = append(actions, ui.Action{Key: keys.Bind("delete", keys.Community.Delete), Msg: deleteMsg{}})
@@ -317,7 +330,7 @@ func (s Screen) threadActions() []ui.Action {
 
 	actions = append(actions, s.postActions(post)...)
 	// J and K skip the rest of a long post and of a chain
-	if len(s.replies) > 0 {
+	if s.answers() > 0 {
 		actions = append(actions,
 			ui.Action{Key: keys.Bind("next reply", keys.Community.NextReply), Msg: replyJumpMsg{direction: ui.DirectionDown}},
 			ui.Action{Key: keys.Bind("previous reply", keys.Community.PreviousReply), Msg: replyJumpMsg{direction: ui.DirectionUp}})
@@ -349,7 +362,7 @@ func (s Screen) reactions() []ui.Action {
 
 // postActions builds keys that work on any selected post.
 func (s Screen) postActions(post sdk.CommunityPost) []ui.Action {
-	if post.Deleted() {
+	if post.Deleted() || unsent(post) {
 		return nil
 	}
 
@@ -594,11 +607,14 @@ func (s Screen) hasDraft(id sdk.CommunityPostId) bool {
 
 // meta returns styledMeta of post with a mark for an unsent reply to it.
 func (s Screen) meta(post sdk.CommunityPost) string {
-	if !s.hasDraft(post.Id) {
-		return styledMeta(post)
+	switch {
+	case unsent(post):
+		return styledMeta(post) + "  " + ui.MutedStyle.Render("sending")
+	case s.hasDraft(post.Id):
+		return styledMeta(post) + "  " + ui.AccentStyle.Render("draft")
 	}
 
-	return styledMeta(post) + "  " + ui.AccentStyle.Render("draft")
+	return styledMeta(post)
 }
 
 // styledMeta returns the author of post in bold, its tags and a dot when it has a new reply.
@@ -1086,7 +1102,7 @@ func (s Screen) composer() string {
 	}
 
 	if s.submitting {
-		count = "sending"
+		count = "saving"
 	}
 
 	post := ":w"
