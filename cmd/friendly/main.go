@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"git.getfriend.ly/ai/cli/internal/config"
+	"git.getfriend.ly/ai/cli/internal/idle"
 	"git.getfriend.ly/ai/cli/internal/keys"
 	"git.getfriend.ly/ai/cli/internal/logging"
 	"git.getfriend.ly/ai/cli/internal/navigation"
@@ -80,10 +81,9 @@ func run() int {
 	// the transport reports a rejected session to the program, which is assigned below before any request runs
 	var p *tea.Program
 	client := sdk.NewClient().WithHTTPClient(&http.Client{
-		Timeout: 30 * time.Second,
-		Transport: auth.Transport{Expired: func() {
+		Transport: idle.Transport{Timeout: 30 * time.Second, Base: auth.Transport{Expired: func() {
 			p.Send(router.TargetMsg{Type: screen.TypeAuth, Inner: auth.ExpiredMsg{}})
-		}},
+		}}},
 	})
 	faces := person.NewFaces(client, graphics)
 	screens := []screen.Model{
