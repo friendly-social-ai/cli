@@ -68,6 +68,8 @@ type Screen struct {
 	// acknowledge. The tab shows it as a dot.
 	shown  bool
 	unseen bool
+	// arrived counts the unread activities that came since the user last looked
+	arrived int
 
 	content struct {
 		status *ui.Status
@@ -193,7 +195,7 @@ func (s *Screen) notice(unseen bool) tea.Cmd {
 }
 
 // notify sends a notification for the unread activities in fresh, unless the user is looking at the list.
-func (s Screen) notify(fresh []sdk.Activity) tea.Cmd {
+func (s *Screen) notify(fresh []sdk.Activity) tea.Cmd {
 	if s.shown {
 		return nil
 	}
@@ -215,6 +217,7 @@ func (s Screen) notify(fresh []sdk.Activity) tea.Cmd {
 		count++
 	}
 
+	s.arrived += count
 	switch count {
 	case 0:
 		return nil
@@ -247,6 +250,15 @@ func (s Screen) unreadCount() int {
 	return count
 }
 
+// News returns the number of unseen activities, at least 1 when the server says there are some.
+func (s Screen) News() int {
+	if !s.unseen {
+		return 0
+	}
+
+	return max(s.arrived, 1)
+}
+
 // Badge returns a dot for the tab when an unseen activity is waiting, like the web.
 func (s Screen) Badge() string {
 	if s.unseen {
@@ -271,7 +283,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.user = msg.User
 		return s, s.load(nil)
 	case auth.LogoutMsg:
-		s.user, s.activities, s.unread, s.next, s.unseen = nil, nil, 0, nil, false
+		s.user, s.activities, s.unread, s.next, s.unseen, s.arrived = nil, nil, 0, nil, false, 0
 		clear(s.threads)
 		s.content.status.Set("")
 		s.content.list.Reset(s.items()...)
@@ -297,7 +309,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case screen.PollMsg:
 		return s, s.poll()
 	case screen.ShownMsg:
-		s.shown = true
+		s.shown, s.arrived = true, 0
 		return s, s.notice(s.unseen)
 	case screen.HiddenMsg:
 		s.shown = false

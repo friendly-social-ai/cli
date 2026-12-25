@@ -682,6 +682,15 @@ func notification(text string) string {
 	return seq
 }
 
+// windowTitle names the app in the terminal tab, with the number of unseen posts and activities.
+func (w Wrapper) windowTitle() string {
+	if n := w.model.News(); n > 0 {
+		return fmt.Sprintf("(%d) friendly", n)
+	}
+
+	return "friendly"
+}
+
 func (w Wrapper) View() tea.View {
 	defer logging.Recover()
 	content, cursor := ui.TakeCursor(w.content())
@@ -690,6 +699,7 @@ func (w Wrapper) View() tea.View {
 	view.AltScreen = true
 	view.MouseMode = tea.MouseModeCellMotion
 	view.ReportFocus = true
+	view.WindowTitle = w.windowTitle()
 	return view
 }
 

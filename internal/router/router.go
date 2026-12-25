@@ -254,6 +254,18 @@ func (r Router) Unsaved() bool {
 	return false
 }
 
+// News returns the number of new posts and activities the user hasn't seen. Only screens with a News method have any.
+func (r Router) News() int {
+	count := 0
+	for _, s := range r.screens {
+		if holder, ok := s.(interface{ News() int }); ok {
+			count += holder.News()
+		}
+	}
+
+	return count
+}
+
 // Sending reports whether something the user sent isn't on the server yet. Only screens with a Sending method send
 // after the user moved on.
 func (r Router) Sending() bool {

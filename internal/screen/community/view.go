@@ -500,6 +500,11 @@ func (s Screen) Badge() string {
 	return ""
 }
 
+// News returns the number of posts that a refresh would add.
+func (s Screen) News() int {
+	return s.fresh
+}
+
 // Context names what the screen shows besides the list, for the help panel title.
 func (s Screen) Context() string {
 	switch {
