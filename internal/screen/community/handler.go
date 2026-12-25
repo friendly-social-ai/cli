@@ -205,6 +205,8 @@ type Screen struct {
 	confirmDiscard bool
 	// confirmThread asks to send again before a reply starts a new thread
 	confirmThread bool
+	// original is the text of the edited post before any change
+	original string
 	// loaded tells that the details of the opened post arrived
 	loaded bool
 	// suggestion is the chosen shortcode, mention or path completion. hidden is the query, with its : or @, that esc hid
@@ -1122,6 +1124,11 @@ func (s Screen) loadFriends() tea.Cmd {
 	}
 }
 
+// edited reports whether the composer holds changes to a post.
+func (s Screen) edited() bool {
+	return s.composing && s.editing != nil && s.content.field.Value() != s.original
+}
+
 // closeComposer hides the composer. Its draft stays for the next one, except for an edit.
 func (s *Screen) closeComposer() {
 	s.stopAttaching()
@@ -1373,8 +1380,15 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		post, _ := s.cursorPost()
 		s.editing = &post.Id
 		s.setDraft(*post.Rich)
+		s.original = s.content.field.Value()
 		return s, s.openComposer()
 	case closeMsg:
+		// closing drops an edit, so changes ask first
+		if s.edited() {
+			s.confirmDiscard = true
+			return s, nil
+		}
+
 		s.closeComposer()
 		return s, nil
 	case ui.WriteMsg:
@@ -1442,6 +1456,11 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case discardMsg:
 		if s.confirmDiscard {
 			s.confirmDiscard = false
+			if s.editing != nil {
+				s.closeComposer()
+				return s, nil
+			}
+
 			s.content.field.SetValue("")
 			s.private = false
 			return s, nil
