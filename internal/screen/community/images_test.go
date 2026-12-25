@@ -22,6 +22,7 @@ import (
 	"git.getfriend.ly/ai/cli/internal/screen/auth"
 	"git.getfriend.ly/ai/cli/internal/ui"
 	sdk "git.getfriend.ly/ai/golang-sdk"
+	"github.com/charmbracelet/x/ansi/kitty"
 )
 
 // app runs the community screen in a program and sends the URL of each image that loads to loaded.
@@ -157,5 +158,29 @@ func TestLeavingStopsImages(t *testing.T) {
 	preview(next)
 	if got := wait(t, loaded, "the image of the next post"); got != next {
 		t.Errorf("loaded %s, want %s", got, next)
+	}
+}
+
+func TestPicturesFollowResize(t *testing.T) {
+	setCache(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeImage(w) }))
+	defer server.Close()
+
+	client := sdk.NewClient().WithHTTPClient(&http.Client{Transport: offline{}})
+	var model screen.Model = New(NewService(client), ui.ForceGraphics(), person.NewFaces(nil, nil), false, 4)
+	model, _ = model.Update(tea.WindowSizeMsg{Width: 80, Height: 60})
+	model, cmd := login(model, 1).Update(OpenMsg{Post: ownPost(7, "![]("+server.URL+")")})
+	model = answer(model, cmd)
+	cells := func() int { return strings.Count(model.View(), string(kitty.Placeholder)) }
+	if cells() == 0 {
+		t.Fatal("the picture doesn't show")
+	}
+
+	model, _ = model.Update(tea.WindowSizeMsg{Width: 40, Height: 20})
+	resized := cells()
+	// a minute later everything is drawn again
+	model, _ = model.Update(screen.MinuteMsg{})
+	if want := cells(); resized != want {
+		t.Errorf("the picture takes %d cells after a resize, want %d", resized, want)
 	}
 }

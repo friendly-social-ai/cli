@@ -1447,12 +1447,13 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.width = msg.Width
 		s.height = msg.Height
 		peek := s.peek()
-		s.refresh()
 		var placed strings.Builder
 		for _, p := range s.pictures {
 			placed.WriteString(s.place(p))
 		}
 
+		// drawn after the pictures have their new size
+		s.refresh()
 		return s, tea.Batch(raw(placed.String()), peek)
 	case auth.LogoutMsg:
 		var sending tea.Cmd
@@ -2029,9 +2030,10 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			s.rendered[msg.key] = msg.drawing
 		}
 
-		// rebuild items so the thread shows the picture
+		// rebuild items so the thread shows the picture at its size
+		placed := s.place(p)
 		s.content.thread.Set(s.threadItems()...)
-		return s, raw(msg.upload + s.place(p))
+		return s, raw(msg.upload + placed)
 	case repliesMsg:
 		s.loadingMore = false
 		// drop replies of a post left before they arrived
