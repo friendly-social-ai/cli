@@ -1050,26 +1050,8 @@ func (s Screen) composer() string {
 		return "  " + strings.ReplaceAll(strings.Join(parts, "\n\n"), "\n", "\n  ")
 	}
 
-	switch {
-	case s.attaching:
-		parts = append(parts, s.content.prompt.View())
-		if s.fileInfo != "" {
-			parts = append(parts, s.fileInfo)
-		}
-
-		if len(s.files) > 0 {
-			parts = append(parts, s.filesView())
-		}
-	case s.menu:
+	if s.menu {
 		parts = append(parts, s.menuView())
-	}
-
-	if found := s.suggestions(); len(found) > 0 {
-		parts = append(parts, s.suggestionsView(found))
-	}
-
-	if found := s.mentionSuggestions(); len(found) > 0 {
-		parts = append(parts, s.mentionsView(found))
 	}
 
 	return strings.Join(parts, "\n")
@@ -1135,18 +1117,16 @@ func (s Screen) mentionSuggestions() []sdk.UserDetails {
 		return nil
 	}
 
-	var found []sdk.UserDetails
+	// a name that starts with the query goes first, then one with a word that does
+	ranks := make([][]sdk.UserDetails, 3)
 	for _, friend := range s.friends {
-		if len(found) == suggestionLimit {
-			break
-		}
-
-		if strings.Contains(strings.ToLower(friend.Nickname.Value()), strings.ToLower(query)) {
-			found = append(found, friend)
+		if rank, ok := ui.Fuzzy(query, friend.Nickname.Value()); ok && rank < len(ranks) {
+			ranks[rank] = append(ranks[rank], friend)
 		}
 	}
 
-	return found
+	found := slices.Concat(ranks...)
+	return found[:min(len(found), suggestionLimit)]
 }
 
 // typedQuery returns the shortcode or mention being typed with its : or @, or "" when there is none.
@@ -1162,59 +1142,47 @@ func (s Screen) typedQuery() string {
 	return ""
 }
 
-// filesView lists path completions with the chosen one marked, up to suggestionLimit around it.
-func (s Screen) filesView() string {
-	chosen := min(s.suggestion, len(s.files)-1)
-	first := max(chosen-suggestionLimit+1, 0)
-	last := min(first+suggestionLimit, len(s.files))
-	var lines []string
-	for i, name := range s.files[first:last] {
-		name = ansi.Truncate(name, s.textWidth()-2, "…")
-		if first+i == chosen {
-			lines = append(lines, ui.AccentStyle.Render("› "+name))
-		} else {
-			lines = append(lines, ui.MutedStyle.Render("  "+name))
+// popups returns what floats next to the composer, the nearest first: the path prompt with its completions, or the
+// suggestions for what is being typed. They fit into height lines.
+func (s Screen) popups(height int) []string {
+	width := min(s.textWidth(), 44)
+	rows := max(min(suggestionLimit, height-2), 1)
+	if s.attaching {
+		popups := []string{s.content.prompt.View()}
+		switch {
+		case len(s.files) > 0:
+			options := make([]ui.Option, len(s.files))
+			for i, name := range s.files {
+				options[i].Text = name
+			}
+
+			typed := s.content.prompt.Value()
+			rows = max(min(suggestionLimit, height-2-lipgloss.Height(popups[0])), 1)
+			popups = append(popups, ui.Popup(s.fileInfo, options, typed[strings.LastIndex(typed, "/")+1:],
+				min(s.suggestion, len(options)-1), rows, min(s.textWidth(), 60)))
+		case s.fileInfo != "":
+			popups = append(popups, ui.Box("", s.fileInfo, ui.ColorBorder))
 		}
+
+		return popups
 	}
 
-	if more := len(s.files) - last + first; more > 0 {
-		lines = append(lines, ui.MutedStyle.Render(fmt.Sprintf("  %d more", more)))
+	var options []ui.Option
+	query := s.typedQuery()
+	for _, shortcode := range s.suggestions() {
+		options = append(options, ui.Option{Text: ":" + shortcode.Name + ":", Note: shortcode.Emoji})
 	}
 
-	return strings.Join(lines, "\n")
-}
-
-// suggestionsView lists found shortcodes with the chosen one marked. Emoji go last on their lines, so one that the
-// terminal draws wider than measured shifts nothing.
-func (s Screen) suggestionsView(found []ui.Shortcode) string {
-	chosen := min(s.suggestion, len(found)-1)
-	lines := make([]string, len(found))
-	for i, shortcode := range found {
-		name := ":" + shortcode.Name + ":"
-		if i == chosen {
-			lines[i] = ui.AccentStyle.Render("› "+name) + " " + shortcode.Emoji
-		} else {
-			lines[i] = ui.MutedStyle.Render("  "+name) + " " + shortcode.Emoji
-		}
+	for _, friend := range s.mentionSuggestions() {
+		about, _, _ := strings.Cut(friend.Description.Value(), "\n")
+		options = append(options, ui.Option{Text: "@" + mentionName(friend), Note: ui.Emojize(about)})
 	}
 
-	return strings.Join(lines, "\n")
-}
-
-// mentionsView lists found friends with the chosen one marked.
-func (s Screen) mentionsView(found []sdk.UserDetails) string {
-	chosen := min(s.suggestion, len(found)-1)
-	lines := make([]string, len(found))
-	for i, friend := range found {
-		name := ansi.Truncate("@"+mentionName(friend), s.textWidth()-2, "…")
-		if i == chosen {
-			lines[i] = ui.AccentStyle.Render("› " + name)
-		} else {
-			lines[i] = ui.MutedStyle.Render("  " + name)
-		}
+	if len(options) == 0 {
+		return nil
 	}
 
-	return strings.Join(lines, "\n")
+	return []string{ui.Popup("", options, query[1:], min(s.suggestion, len(options)-1), rows, width)}
 }
 
 // previewRows returns the number of lines the preview shows at once, half of the screen like a clipped post.
@@ -1288,7 +1256,14 @@ func (s Screen) feedView(width int) string {
 func (s Screen) threadView() string {
 	switch {
 	case s.composing && s.mode == modeList:
-		return s.composer()
+		view := s.composer()
+		if s.previewing {
+			return view
+		}
+
+		// the field is at the top here, so popups go under it
+		top := lipgloss.Height(s.content.field.View())
+		return ui.Overlay(ui.Clip(view, s.width, s.height), strings.Join(s.popups(s.height-top), "\n"), 0, top)
 	case s.picking:
 		return s.under([]string{"  " + ui.MutedStyle.Render("links in this post")}, s.content.links)
 	case s.mode == modePost && len(s.details.Upstream) > 0:
@@ -1330,5 +1305,15 @@ func (s Screen) under(top []string, list *ui.List) string {
 		return view
 	}
 
-	return ui.Clip(view, s.width, above+max(room, 1)) + "\n\n" + dock
+	view = ui.Clip(view, s.width, above+max(room, 1)) + "\n\n" + dock
+	if s.previewing {
+		return view
+	}
+
+	// popups float over the list, so the composer stays in place while they come and go
+	bottom := above + max(room, 1) + 1
+	popups := s.popups(bottom)
+	slices.Reverse(popups)
+	box := strings.Join(popups, "\n")
+	return ui.Overlay(view, box, 0, bottom-lipgloss.Height(box))
 }
