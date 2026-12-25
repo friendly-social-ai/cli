@@ -246,6 +246,7 @@ func (s Screen) feedActions() []ui.Action {
 		ui.Action{Key: keys.Bind("filter", keys.Common.Filter), Msg: filterMsg{}},
 		ui.Action{Key: keys.Bind("refresh", keys.Common.Refresh), Msg: refreshMsg{}})
 	if ok {
+		actions = append(actions, screen.PaneActions(s.width)...)
 		actions = append(actions, s.postActions(post)...)
 	}
 

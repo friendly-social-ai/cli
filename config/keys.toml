@@ -30,6 +30,8 @@ next_suggestion     = ["down", "ctrl+n"]
 previous_suggestion = ["up", "ctrl+p"]
 refresh             = "R"
 filter              = "/"
+pane_down           = "J"
+pane_up             = "K"
 
 # Community has the post list, a post, the composer and its menu.
 [community]

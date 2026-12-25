@@ -155,6 +155,7 @@ func (s Screen) actions() []ui.Action {
 		actions = append(actions,
 			ui.Action{Key: keys.Bind(desc, keys.People.Connect), Msg: connectMsg{}},
 			ui.Action{Key: keys.Bind("skip", keys.People.Skip), Msg: skipMsg{}})
+		actions = append(actions, screen.PaneActions(s.width)...)
 	}
 
 	actions = append(actions,
@@ -218,6 +219,9 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case auth.LoginMsg:
 		s.user = msg.User
 		return s, s.load()
+	case screen.PaneMsg:
+		s.content.pane.Update(ui.ScrollMsg{Direction: msg.Direction})
+		return s, nil
 	case refreshMsg:
 		return s, s.load()
 	case filterMsg:
@@ -261,6 +265,11 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		}
 
 		return s, cmd
+	}
+
+	if screen.OverPane(msg, s.width) {
+		s.content.pane.Update(msg)
+		return s, nil
 	}
 
 	_, cmd := s.content.list.Update(msg)

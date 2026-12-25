@@ -133,7 +133,8 @@ var Navigation = struct {
 
 // Common holds keys that several screens share.
 var Common = struct {
-	Cancel, Confirm, NextField, PreviousField, Complete, NextSuggestion, PreviousSuggestion, Refresh, Filter *Action
+	Cancel, Confirm, NextField, PreviousField, Complete, NextSuggestion, PreviousSuggestion, Refresh, Filter,
+	PaneDown, PaneUp *Action
 }{
 	Cancel:             define("common", "cancel", "esc"),
 	Confirm:            define("common", "confirm", "enter"),
@@ -144,6 +145,8 @@ var Common = struct {
 	PreviousSuggestion: define("common", "previous_suggestion", "up", "ctrl+p"),
 	Refresh:            define("common", "refresh", "R"),
 	Filter:             define("common", "filter", "/"),
+	PaneDown:           define("common", "pane_down", "J"),
+	PaneUp:             define("common", "pane_up", "K"),
 }
 
 // Community holds keys of the community screen, with its composer and its menu.

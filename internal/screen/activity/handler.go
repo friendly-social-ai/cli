@@ -115,6 +115,10 @@ func (s Screen) actions() []ui.Action {
 			ui.Action{Key: keys.Bind("mark all read", keys.Activity.ReadAll), Msg: readAllMsg{}})
 	}
 
+	if len(s.activities) > 0 {
+		actions = append(actions, screen.PaneActions(s.width)...)
+	}
+
 	return append(actions, ui.Action{Key: keys.Bind("refresh", keys.Common.Refresh), Msg: refreshMsg{}})
 }
 
@@ -237,6 +241,9 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		clear(s.threads)
 		s.content.status.Set("")
 		s.content.list.Reset(s.items()...)
+		return s, nil
+	case screen.PaneMsg:
+		s.content.pane.Update(ui.ScrollMsg{Direction: msg.Direction})
 		return s, nil
 	case refreshMsg:
 		return s, s.load(nil)
@@ -386,6 +393,11 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		}
 
 		return s, tea.Batch(cmds...)
+	}
+
+	if screen.OverPane(msg, s.width) {
+		s.content.pane.Update(msg)
+		return s, nil
 	}
 
 	_, cmd := s.content.list.Update(msg)

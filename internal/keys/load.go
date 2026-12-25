@@ -64,6 +64,7 @@ func Load(path string) error {
 	user := maps.Clone(chosen)
 	for a, added := range map[*Action][]string{
 		Navigation.Palette: {":", "ctrl+k"}, Community.Post: {"ctrl+s"},
+		Common.PaneDown: {"J"}, Common.PaneUp: {"K"},
 	} {
 		if _, ok := user[a]; ok {
 			continue
@@ -197,7 +198,8 @@ func scopes() []scope {
 	n, c, m := Navigation, Common, Community
 	return []scope{
 		{"navigation", false, Handled()},
-		{"community list", false, []*Action{m.Copy, m.Author, m.NewPost, c.Filter, c.Refresh, c.Cancel}},
+		{"community list", false, []*Action{m.Copy, m.Author, m.NewPost, c.Filter, c.Refresh, c.Cancel,
+			c.PaneDown, c.PaneUp}},
 		{"community post", false, []*Action{m.Links, m.NextReply, m.PreviousReply, m.Copy, m.Author, c.Refresh,
 			m.Reply, m.Edit, m.Delete, m.Share, n.Back, c.Cancel, m.Root}},
 		{"community links", false, []*Action{m.Copy, c.Cancel}},
@@ -207,8 +209,8 @@ func scopes() []scope {
 		{"composer suggestions", true, []*Action{m.Post, m.Menu, c.Cancel, c.Complete, c.Confirm, c.NextSuggestion,
 			c.PreviousSuggestion}},
 		{"forms", true, []*Action{c.Confirm, c.NextField, c.PreviousField, c.Cancel}},
-		{"activity", false, []*Action{Activity.NextUnread, Activity.ReadAll, c.Refresh}},
-		{"people", false, []*Action{People.Connect, People.Skip, c.Filter, c.Refresh, c.Cancel}},
+		{"activity", false, []*Action{Activity.NextUnread, Activity.ReadAll, c.Refresh, c.PaneDown, c.PaneUp}},
+		{"people", false, []*Action{People.Connect, People.Skip, c.Filter, c.Refresh, c.Cancel, c.PaneDown, c.PaneUp}},
 		{"profile", false, []*Action{Profile.Edit, Profile.ToggleEmail, Profile.Logout, c.Cancel}},
 		{"user", false, []*Action{User.Connect, User.Remove, User.OpenSocial, n.Back, c.Cancel}},
 	}

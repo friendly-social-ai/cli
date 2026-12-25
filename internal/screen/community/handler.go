@@ -1304,6 +1304,9 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.peeked = msg.details
 		s.content.thread.Set(s.threadItems()...)
 		return s, s.loadPictures()
+	case screen.PaneMsg:
+		s.content.thread.Update(ui.ScrollMsg{Direction: msg.Direction})
+		return s, nil
 	case refreshMsg:
 		return s, s.reload()
 	case moreMsg:
