@@ -85,10 +85,6 @@ func (Screen) Init() tea.Cmd {
 
 func (s Screen) actions() []ui.Action {
 	var actions []ui.Action
-	if s.content.list.Scrollable() {
-		actions = append(actions, ui.Action{Key: keys.Hint("scroll", keys.Label(keys.Navigation.HalfPageDown, keys.Navigation.HalfPageUp, "/"))})
-	}
-
 	if len(s.activities) > 0 {
 		actions = append(actions, ui.Action{Key: keys.Bind("open", keys.Navigation.Open)})
 	}

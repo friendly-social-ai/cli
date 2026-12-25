@@ -46,6 +46,13 @@ func (s *Status) Busy(text string) {
 	s.gen++
 }
 
+// Done clears work in progress. A notice or a failure stays.
+func (s *Status) Done() {
+	if s.busy {
+		s.Set("")
+	}
+}
+
 // Notice tells for a few seconds that something worked. The command it returns clears the text then, unless something else
 // replaced it.
 func (s *Status) Notice(text string) tea.Cmd {

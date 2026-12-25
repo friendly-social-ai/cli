@@ -20,7 +20,7 @@ type JumpMsg struct {
 	Direction Direction
 }
 
-// ScrollMsg shows that user wants to scroll the selected item while it is clipped, or else the list by half a page.
+// ScrollMsg shows that user wants to scroll the list by half a page.
 type ScrollMsg struct {
 	Direction Direction
 }
@@ -40,9 +40,10 @@ type SelectMsg struct{}
 // UnselectMsg shows that user no longer wants current component to be selected.
 type UnselectMsg struct{}
 
-// WheelMsg shows that user turned the mouse wheel to scroll the list in some direction.
+// WheelMsg shows that user turned the mouse wheel in some direction over column X.
 type WheelMsg struct {
 	Direction Direction
+	X         int
 }
 
 // ClickMsg is a left click at cell X, Y, counted from the top left corner of the component that receives it.

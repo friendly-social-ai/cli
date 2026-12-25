@@ -8,12 +8,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"git.getfriend.ly/ai/cli/internal/browser"
 	"git.getfriend.ly/ai/cli/internal/imagefile"
+	"git.getfriend.ly/ai/cli/internal/person"
 	"git.getfriend.ly/ai/cli/internal/router"
 	"git.getfriend.ly/ai/cli/internal/screen"
 	"git.getfriend.ly/ai/cli/internal/screen/auth"
@@ -90,14 +92,20 @@ type (
 		page *sdk.Cursor[sdk.CommunityPost]
 	}
 	detailsMsg struct{ details *sdk.CommunityPostDetails }
+	// restedMsg reports that the cursor of the feed rested on post, so its preview loads
+	restedMsg struct{ post sdk.CommunityPostId }
+	// peekedMsg carries the details of a post for its preview
+	peekedMsg struct{ details *sdk.CommunityPostDetails }
 	// repliesMsg carries the next page of replies to post
 	repliesMsg struct {
 		post sdk.CommunityPostId
 		page *sdk.Cursor[sdk.CommunityPostReply]
 	}
 	// doneMsg reports a finished post, reply or edit. posted is the new post, if any. On err the draft stays to try again.
+	// edited is the post an edit changed.
 	doneMsg struct {
 		posted *sdk.CommunityPost
+		edited *sdk.CommunityPostId
 		err    error
 	}
 	// openedMsg reports that an image was opened in the image viewer.
@@ -108,7 +116,10 @@ type (
 		err error
 	}
 	// sharedMsg reports that sharing or unsharing finished, or failed with err.
-	sharedMsg struct{ err error }
+	sharedMsg struct {
+		shared bool
+		err    error
+	}
 	// attachedMsg reports the upload of image n of the draft. prompt marks an upload started from the path prompt.
 	attachedMsg struct {
 		n      int
@@ -146,13 +157,15 @@ type postView struct {
 	details        *sdk.CommunityPostDetails
 	replies        []sdk.CommunityPostReply
 	repliesNext    *sdk.CursorId
-	cursor, offset int
+	cursor, scroll int
 }
 
-// Screen is a model of community screen. It shows the list of posts and the details of a single post.
+// Screen is a model of community screen. It shows the feed and a thread, which is a post with its replies. A wide
+// screen shows both, and the thread previews the selected post until the user opens it.
 type Screen struct {
 	service  *Service
 	graphics *ui.Graphics
+	faces    *person.Faces
 	// hideImages shows images as [image] without downloading them
 	hideImages bool
 	markdown   *ui.Markdown
@@ -167,6 +180,11 @@ type Screen struct {
 	details     *sdk.CommunityPostDetails
 	replies     []sdk.CommunityPostReply
 	repliesNext *sdk.CursorId
+
+	// peeked is the post that a wide screen previews beside the feed. peeks caches loaded previews until the feed
+	// reloads. A preview never marks its post read.
+	peeked *sdk.CommunityPostDetails
+	peeks  map[sdk.CommunityPostId]*sdk.CommunityPostDetails
 
 	// pictures holds post images by URL and display math by mathKey, rendered caches half-block drawings of images by
 	// URL and size.
@@ -187,8 +205,8 @@ type Screen struct {
 	confirmDiscard bool
 	// confirmThread asks to send again before a reply starts a new thread
 	confirmThread bool
-	// composeOffset is the list scroll before the composer took room from it, restored when it closes
-	composeOffset int
+	// loaded tells that the details of the opened post arrived
+	loaded bool
 	// suggestion is the chosen shortcode, mention or path completion. hidden is the query, with its : or @, that esc hid
 	// suggestions for.
 	suggestion int
@@ -221,8 +239,8 @@ type Screen struct {
 	attaching   bool
 	picking     bool
 
-	// listCursor and listOffset keep the list position while a post is open
-	listCursor, listOffset int
+	// from is the screen that opened the thread, to return to it. It is empty for a post opened from the feed.
+	from screen.Type
 	// pending is the post to select once the next load arrives
 	pending *sdk.CommunityPostId
 	// stack keeps posts the user opened replies from, so going up to one returns to its position
@@ -233,7 +251,9 @@ type Screen struct {
 		filter *ui.Filter
 		field  *ui.Editor
 		prompt *ui.Field
-		list   *ui.List
+		feed   *ui.List
+		thread *ui.List
+		links  *ui.List
 	}
 
 	width  int
@@ -241,17 +261,19 @@ type Screen struct {
 }
 
 // New creates new Screen from Service. It draws images with graphics when it is not nil, and with half-blocks
-// otherwise. With hideImages it shows no images. The composer indents by indent spaces.
-func New(service *Service, graphics *ui.Graphics, hideImages bool, indent int) Screen {
+// otherwise. With hideImages it shows no images. It draws avatars with faces. The composer indents by indent spaces.
+func New(service *Service, graphics *ui.Graphics, faces *person.Faces, hideImages bool, indent int) Screen {
 	result := Screen{
 		service:    service,
 		graphics:   graphics,
+		faces:      faces,
 		hideImages: hideImages,
 		markdown:   ui.NewMarkdown(),
 		pictures:   make(map[string]*picture),
 		rendered:   make(map[string]string),
 		images:     make(map[int]string),
 		mentions:   make(map[string]sdk.UserDetails),
+		peeks:      make(map[sdk.CommunityPostId]*sdk.CommunityPostDetails),
 		attachDir:  "~/",
 	}
 
@@ -261,10 +283,15 @@ func New(service *Service, graphics *ui.Graphics, hideImages bool, indent int) S
 
 	prompt := textinput.New()
 	prompt.Prompt = ""
-	prompt.Placeholder = "Path to a png, jpeg or gif, or drop a file here"
+	prompt.Placeholder = "path to a png, jpeg or gif, or drop a file here"
 	result.content.prompt = ui.NewField(prompt)
-	result.content.list = ui.NewList()
-	result.content.list.SetGap(1)
+	result.content.prompt.Title = "attach image"
+	result.content.feed = ui.NewList()
+	result.content.feed.SetGap(1)
+	result.content.thread = ui.NewList()
+	result.content.thread.SetGap(1)
+	result.content.links = ui.NewList()
+	result.content.links.SetGap(1)
 
 	return result
 }
@@ -275,6 +302,75 @@ func (Screen) ID() screen.Type {
 
 func (s Screen) Init() tea.Cmd {
 	return nil
+}
+
+// list returns the list that has the keys.
+func (s Screen) list() *ui.List {
+	switch {
+	case s.picking:
+		return s.content.links
+	case s.mode == modePost:
+		return s.content.thread
+	}
+
+	return s.content.feed
+}
+
+// refresh rebuilds the items of every list. The cursors stay.
+func (s Screen) refresh() {
+	s.content.feed.Set(s.feedItems()...)
+	s.content.thread.Set(s.threadItems()...)
+	s.content.links.Set(s.linkItems()...)
+}
+
+// wide reports whether the feed and the thread show side by side.
+func (s Screen) wide() bool {
+	left, _ := ui.Split(s.width)
+	return left > 0
+}
+
+// peek previews the selected post of the feed on a wide screen. A post without a cached preview shows alone until the
+// cursor rests on it and its replies load.
+func (s *Screen) peek() tea.Cmd {
+	if s.mode != modeList || !s.wide() {
+		return nil
+	}
+
+	post, ok := s.selected()
+	if !ok {
+		s.peeked = nil
+		s.content.thread.Reset()
+		return nil
+	}
+
+	if s.peeked != nil && s.peeked.Post.Id == post.Id {
+		return nil
+	}
+
+	s.peeked = &sdk.CommunityPostDetails{Post: post}
+	if details, ok := s.peeks[post.Id]; ok {
+		s.peeked = details
+	}
+
+	s.content.thread.Reset(s.threadItems()...)
+	return tea.Tick(screen.RestTime, func(time.Time) tea.Msg {
+		return router.TargetMsg{Type: screen.TypeCommunity, Inner: restedMsg{post: post.Id}}
+	})
+}
+
+// loadPeek loads the details of post for its preview. On failure it only logs the error, and the preview shows the
+// post alone.
+func (s Screen) loadPeek(post sdk.CommunityPostDescriptor) tea.Cmd {
+	user := s.user
+	return func() tea.Msg {
+		details, err := s.service.details(user, post)
+		if err != nil {
+			slog.Error("failed to preview post", "err", err)
+			return nil
+		}
+
+		return router.TargetMsg{Type: screen.TypeCommunity, Inner: peekedMsg{details: details}}
+	}
 }
 
 func (s Screen) request(status string, fn func() (tea.Msg, error)) tea.Cmd {
@@ -368,7 +464,7 @@ func (s Screen) submit() tea.Cmd {
 
 	if id := s.editing; id != nil {
 		return s.request("saving", func() (tea.Msg, error) {
-			return doneMsg{err: s.service.edit(s.user, *id, rich)}, nil
+			return doneMsg{edited: id, err: s.service.edit(s.user, *id, rich)}, nil
 		})
 	}
 
@@ -399,7 +495,7 @@ func (s Screen) share(post sdk.CommunityPostDescriptor, shared bool) tea.Cmd {
 	}
 
 	return s.request(status, func() (tea.Msg, error) {
-		return sharedMsg{err: s.service.share(s.user, post, shared)}, nil
+		return sharedMsg{shared: shared, err: s.service.share(s.user, post, shared)}, nil
 	})
 }
 
@@ -464,7 +560,7 @@ func (s Screen) indexOfPost(id sdk.CommunityPostId) int {
 // selected returns the post under the cursor, when the cursor is on a post.
 func (s Screen) selected() (sdk.CommunityPost, bool) {
 	posts, first := s.shown()
-	if i := s.content.list.Cursor() - first; i >= 0 && i < len(posts) {
+	if i := s.list().Cursor() - first; i >= 0 && i < len(posts) {
 		return posts[i], true
 	}
 
@@ -473,7 +569,7 @@ func (s Screen) selected() (sdk.CommunityPost, bool) {
 
 // cursorPost returns the post under the cursor: the opened post, a reply or a post of the list.
 func (s Screen) cursorPost() (sdk.CommunityPost, bool) {
-	if s.mode == modePost && s.content.list.Cursor() == 0 {
+	if s.mode == modePost && s.list().Cursor() == 0 {
 		return s.details.Post, true
 	}
 
@@ -487,8 +583,8 @@ func (s *Screen) selectPending() {
 	}
 
 	if i := s.indexOfPost(*s.pending); i >= 0 {
-		_, offset := s.content.list.Position()
-		s.content.list.SetPosition(i, offset)
+		_, scroll := s.list().Position()
+		s.list().SetPosition(i, scroll)
 	}
 
 	s.pending = nil
@@ -498,16 +594,30 @@ func (s *Screen) selectPending() {
 // when upstream is nil, arrive with the details. It returns the sequence that frees pictures of the previous post,
 // for tea.Raw.
 func (s *Screen) open(post sdk.CommunityPost, upstream []sdk.CommunityPost) string {
-	freed := s.dropPictures(postText(post))
+	s.details = &sdk.CommunityPostDetails{Post: post, Upstream: upstream}
+	s.replies, s.repliesNext, s.loaded = nil, nil, false
+	freed := s.dropPictures()
 	s.mode = modePost
 	s.closeComposer()
 	s.picking, s.confirmDelete = false, false
-	s.details = &sdk.CommunityPostDetails{Post: post, Upstream: upstream}
-	s.replies, s.repliesNext = nil, nil
 	s.clearNewUnread(post.Id)
 	s.content.field.SetValue("")
-	s.content.list.Reset(s.items()...)
+	s.content.feed.Set(s.feedItems()...)
+	s.content.thread.Reset(s.threadItems()...)
 	return freed
+}
+
+// openPeeked opens the previewed post where its preview is, with the replies it already shows.
+func (s *Screen) openPeeked() {
+	details := s.peeked
+	_, s.loaded = s.peeks[details.Post.Id]
+	s.mode = modePost
+	s.closeComposer()
+	s.picking, s.confirmDelete = false, false
+	s.details, s.replies, s.repliesNext = details, details.Replies.Data, details.Replies.NextId
+	s.clearNewUnread(details.Post.Id)
+	s.content.field.SetValue("")
+	s.content.feed.Set(s.feedItems()...)
 }
 
 // clearNewUnread clears the new unread reply of listed post id when opening it, as the web does.
@@ -517,27 +627,62 @@ func (s *Screen) clearNewUnread(id sdk.CommunityPostId) {
 			s.posts[i].NewUnreadId = nil
 		}
 	}
+
+	if details, ok := s.peeks[id]; ok {
+		details.Post.NewUnreadId = nil
+	}
 }
 
-func (s Screen) loadPictures(post sdk.CommunityPost) tea.Cmd {
-	return s.loadImages(postText(post))
+// thread returns the post that the thread shows and its replies: the opened post, or else the previewed one. ok is
+// false when there is none.
+func (s Screen) thread() (post sdk.CommunityPost, replies []sdk.CommunityPostReply, ok bool) {
+	switch {
+	case s.mode == modePost:
+		return s.details.Post, s.replies, true
+	case s.peeked != nil:
+		return s.peeked.Post, s.peeked.Replies.Data, true
+	}
+
+	return sdk.CommunityPost{}, nil, false
 }
 
-// loadImages downloads images of text and renders its display math, skipping the ones loaded already. Math needs
-// terminal graphics, since half-blocks are too coarse for it, and shows as text without them.
-func (s Screen) loadImages(text string) tea.Cmd {
+// threadMedia returns the images and display math of the posts in the thread.
+func (s Screen) threadMedia() []medium {
+	post, replies, ok := s.thread()
+	if !ok {
+		return nil
+	}
+
+	found := media(postText(post))
+	for _, reply := range replies {
+		for _, post := range reply.Posts() {
+			found = append(found, media(postText(post))...)
+		}
+	}
+
+	return found
+}
+
+// loadPictures loads the media of the thread.
+func (s Screen) loadPictures() tea.Cmd {
+	return s.loadMedia(s.threadMedia())
+}
+
+// loadMedia downloads images and renders display math, skipping the ones loaded already. Math needs terminal graphics,
+// since half-blocks are too coarse for it, and shows as text without them.
+func (s Screen) loadMedia(found []medium) tea.Cmd {
 	if s.hideImages {
 		return nil
 	}
 
 	var cmds []tea.Cmd
-	for _, m := range media(text) {
+	for _, m := range found {
 		if _, ok := s.pictures[m.key]; ok || m.math && s.graphics == nil {
 			continue
 		}
 
 		s.pictures[m.key] = &picture{}
-		width, rows := s.textWidth(), s.imageRows()
+		width, rows := s.mediaWidth(), s.imageRows()
 		cmds = append(cmds, func() tea.Msg {
 			msg := imageMsg{url: m.key, math: m.math}
 			if m.math {
@@ -575,9 +720,9 @@ func cells(img image.Image, math bool, width, rows int) (int, int) {
 	return ui.Fit(img, width, rows)
 }
 
+// imageRows returns the most rows an image takes, half of the screen.
 func (s Screen) imageRows() int {
-	// the opened post and its author line fit into the list clipping height, which is half of the screen
-	return max(s.height/2-3, 4)
+	return max(s.height/2, 4)
 }
 
 // place resizes uploaded picture to fit the current screen size. It returns the sequence for tea.Raw.
@@ -586,7 +731,7 @@ func (s Screen) place(p *picture) string {
 		return ""
 	}
 
-	cols, rows := cells(p.img, p.math, s.textWidth(), s.imageRows())
+	cols, rows := cells(p.img, p.math, s.mediaWidth(), s.imageRows())
 	if cols == p.cols && rows == p.rows {
 		return ""
 	}
@@ -595,10 +740,10 @@ func (s Screen) place(p *picture) string {
 	return s.graphics.Place(p.id, cols, rows)
 }
 
-// dropPictures forgets pictures not used by text. It returns the sequence that frees their uploads, for tea.Raw.
-func (s Screen) dropPictures(text string) string {
+// dropPictures forgets pictures the thread doesn't use. It returns the sequence that frees their uploads, for tea.Raw.
+func (s Screen) dropPictures() string {
 	keep := make(map[string]bool)
-	for _, m := range media(text) {
+	for _, m := range s.threadMedia() {
 		keep[m.key] = true
 	}
 
@@ -627,10 +772,9 @@ func raw(seq string) tea.Cmd {
 	return tea.Raw(seq)
 }
 
-// stopPicking hides the links of the opened post and selects it again.
+// stopPicking hides the links of the opened post.
 func (s *Screen) stopPicking() {
 	s.picking = false
-	s.content.list.Reset(s.items()...)
 }
 
 // locked reports whether an upload or the post is running. A locked composer takes no keys.
@@ -843,7 +987,7 @@ func (s *Screen) up(i int) tea.Cmd {
 	// upstream already holds the parents of parent, so h can go further up before its details arrive
 	freed := s.open(parent, upstream[:i])
 	s.pending = &child
-	return tea.Batch(raw(freed), s.loadPictures(parent), s.loadDetails(parent.Descriptor()))
+	return tea.Batch(raw(freed), s.loadPictures(), s.loadDetails(parent.Descriptor()))
 }
 
 // replyStarts returns the list indexes of the opened post and of the first post of each reply. A reply can be a chain
@@ -862,7 +1006,7 @@ func (s Screen) replyStarts() []int {
 // replyJump returns the list index of the first post of the next reply from the cursor in direction. The opened post
 // counts as a reply. Up from inside a chain goes to the first post of that chain. At either end it returns the cursor.
 func (s Screen) replyJump(direction ui.Direction) int {
-	cursor := s.content.list.Cursor()
+	cursor := s.content.thread.Cursor()
 	starts := s.replyStarts()
 	if direction == ui.DirectionDown {
 		for _, i := range starts {
@@ -887,40 +1031,49 @@ func (s Screen) replyJump(direction ui.Direction) int {
 func (s *Screen) restore() tea.Cmd {
 	view := s.stack[len(s.stack)-1]
 	s.stack = s.stack[:len(s.stack)-1]
-	freed := s.dropPictures(postText(view.details.Post))
 	s.closeComposer()
 	s.picking, s.confirmDelete = false, false
 	s.details, s.replies, s.repliesNext = view.details, view.replies, view.repliesNext
+	freed := s.dropPictures()
 	s.content.field.SetValue("")
-	s.content.list.Reset(s.items()...)
-	s.content.list.SetPosition(view.cursor, view.offset)
-	return tea.Batch(raw(freed), s.loadPictures(view.details.Post), s.loadDetails(view.details.Post.Descriptor()))
+	s.content.thread.Reset(s.threadItems()...)
+	s.content.thread.SetPosition(view.cursor, view.scroll)
+	return tea.Batch(raw(freed), s.loadPictures(), s.loadDetails(view.details.Post.Descriptor()))
 }
 
-// leave closes the opened post and goes back to the list. It selects the root of the thread if the list has it.
+// leave closes the opened post and goes back to the feed. It selects the root of the thread if the feed has it.
 func (s *Screen) leave() tea.Cmd {
 	root := s.details.Post.Id
 	if len(s.details.Upstream) > 0 {
 		root = s.details.Upstream[0].Id
 	}
 
-	s.mode = modeList
-	s.picking = false
-	s.details = nil
-	freed := s.dropPictures("")
+	// the post stays as its own preview, so nothing jumps on a wide screen
 	s.closeComposer()
+	s.mode = modeList
+	s.picking, s.from, s.stack = false, "", nil
+	if len(s.details.Upstream) == 0 {
+		s.details.Post.NewUnreadId = nil
+		s.peeked = &sdk.CommunityPostDetails{Post: s.details.Post, Replies: sdk.Cursor[sdk.CommunityPostReply]{Data: s.replies, NextId: s.repliesNext}}
+		s.peeks[root] = s.peeked
+	} else {
+		// the thread list holds the reply, so peek has to build the preview again
+		s.peeked = nil
+	}
+
+	s.details = nil
 	s.content.field.SetValue("")
 	s.content.status.Set("")
-	s.content.list.Reset(s.items()...)
-	s.content.list.SetPosition(s.listCursor, s.listOffset)
+	s.content.feed.Set(s.feedItems()...)
 	s.pending = &root
 	s.selectPending()
-	return raw(freed)
+	peek := s.peek()
+	return tea.Batch(raw(s.dropPictures()), peek)
 }
 
 // scrollPreview moves the preview by msg, a move, scroll, jump or wheel turn. It reports whether msg was one of them.
 func (s *Screen) scrollPreview(msg tea.Msg) bool {
-	last := max(lipgloss.Height(s.body(richText(s.draft())))-s.previewRows(), 0)
+	last := max(lipgloss.Height(s.body(richText(s.draft()), s.textWidth()))-s.previewRows(), 0)
 	var direction ui.Direction
 	step := 1
 	switch msg := msg.(type) {
@@ -948,7 +1101,6 @@ func (s *Screen) scrollPreview(msg tea.Msg) bool {
 func (s *Screen) openComposer() tea.Cmd {
 	s.composing = true
 	s.content.field.StartInsert()
-	_, s.composeOffset = s.content.list.Position()
 	return s.loadFriends()
 }
 
@@ -973,11 +1125,6 @@ func (s Screen) loadFriends() tea.Cmd {
 // closeComposer hides the composer. Its draft stays for the next one, except for an edit.
 func (s *Screen) closeComposer() {
 	s.stopAttaching()
-	if s.composing {
-		cursor, _ := s.content.list.Position()
-		s.content.list.SetPosition(cursor, s.composeOffset)
-	}
-
 	s.composing, s.previewing, s.menu, s.confirmDiscard, s.confirmThread = false, false, false, false, false
 	s.suggestion, s.hidden = 0, ""
 	s.content.field.Update(ui.UnfocusMsg{})
@@ -1023,45 +1170,50 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			s.confirmThread = false
 		}
 
+		// any key closes the menu, whether it chose something or not
+		s.menu = false
 		if action == nil {
 			return s, nil
 		}
 
-		// a chosen action closes the menu
-		s.menu = false
 		return s, screen.Send(action)
 	case tea.WindowSizeMsg:
 		s.width = msg.Width
 		s.height = msg.Height
-		s.content.list.Set(s.items()...)
+		peek := s.peek()
+		s.refresh()
 		var placed strings.Builder
 		for _, p := range s.pictures {
 			placed.WriteString(s.place(p))
 		}
 
-		return s, raw(placed.String())
+		return s, tea.Batch(raw(placed.String()), peek)
 	case auth.LogoutMsg:
-		freed := s.dropPictures("")
 		s.user = nil
 		s.mode = modeList
-		s.stack = nil
+		s.stack, s.from = nil, ""
+		s.peeked = nil
+		clear(s.peeks)
+		freed := s.dropPictures()
 		s.picking = false
 		s.posts, s.next, s.fresh = nil, nil, 0
 		s.details, s.replies, s.repliesNext = nil, nil, nil
 		s.closeComposer()
+		s.private = false
 		s.confirmDelete, s.loadingMore = false, false
 		s.content.field.SetValue("")
 		s.content.status.Set("")
 		s.content.filter.Clear()
-		s.content.list.Reset(s.items()...)
+		s.content.feed.Reset()
+		s.content.thread.Reset()
 		return s, raw(freed)
 	case auth.LoginMsg:
 		s.user = msg.User
 		s.mode = modeList
 		return s, s.loadList(nil)
-	case screen.MinuteMsg:
-		// rebuilt items show fresh relative times
-		s.content.list.Set(s.items()...)
+	case screen.MinuteMsg, screen.FacesMsg:
+		// rebuilt items show fresh relative times and avatars
+		s.refresh()
 		return s, nil
 	case screen.PollMsg:
 		return s, s.poll()
@@ -1081,11 +1233,30 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			}
 		}
 
-		if s.mode == modeList {
-			s.content.list.Set(s.items()...)
+		s.content.feed.Set(s.feedItems()...)
+		return s, nil
+	case restedMsg:
+		// the cursor moved on, or the user opened a post
+		if s.mode != modeList || s.peeked == nil || s.peeked.Post.Id != msg.post || s.user == nil {
+			return s, nil
 		}
 
-		return s, nil
+		cmds := []tea.Cmd{raw(s.dropPictures()), s.loadPictures()}
+		if _, ok := s.peeks[msg.post]; !ok {
+			cmds = append(cmds, s.loadPeek(s.peeked.Post.Descriptor()))
+		}
+
+		return s, tea.Batch(cmds...)
+	case peekedMsg:
+		id := msg.details.Post.Id
+		s.peeks[id] = msg.details
+		if s.mode != modeList || s.peeked == nil || s.peeked.Post.Id != id {
+			return s, nil
+		}
+
+		s.peeked = msg.details
+		s.content.thread.Set(s.threadItems()...)
+		return s, s.loadPictures()
 	case refreshMsg:
 		return s, s.reload()
 	case moreMsg:
@@ -1101,22 +1272,24 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		return s, s.loadList(s.next)
 	case OpenMsg:
 		switch {
-		case s.mode == modeList:
-			s.listCursor, s.listOffset = s.content.list.Position()
-			s.stack = nil
-		case msg.From != "":
-			// a post opened from another screen starts a new thread
-			s.stack = nil
+		case s.mode == modeList || msg.From != "":
+			// a post opened from the feed or from another screen starts a new thread
+			s.stack, s.from = nil, msg.From
 		default:
-			cursor, offset := s.content.list.Position()
-			s.stack = append(s.stack, postView{s.details, s.replies, s.repliesNext, cursor, offset})
+			cursor, scroll := s.content.thread.Position()
+			s.stack = append(s.stack, postView{s.details, s.replies, s.repliesNext, cursor, scroll})
+		}
+
+		if s.mode == modeList && msg.From == "" && s.peeked != nil && s.peeked.Post.Id == msg.Post.Id {
+			s.openPeeked()
+			return s, tea.Batch(s.loadPictures(), s.loadDetails(msg.Post.Descriptor()))
 		}
 
 		freed := s.open(msg.Post, nil)
-		return s, tea.Batch(raw(freed), s.loadPictures(msg.Post), s.loadDetails(msg.Post.Descriptor()))
+		return s, tea.Batch(raw(freed), s.loadPictures(), s.loadDetails(msg.Post.Descriptor()))
 	case pickMsg:
 		s.picking = true
-		s.content.list.Reset(s.items()...)
+		s.content.links.Reset(s.linkItems()...)
 		return s, nil
 	case cancelPickMsg:
 		s.stopPicking()
@@ -1156,6 +1329,11 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			return s, s.restore()
 		}
 
+		// a post opened from another screen goes back there
+		if from := s.from; from != "" {
+			return s, tea.Sequence(screen.Send(screen.ChangeMsg{NewType: from}), s.leave())
+		}
+
 		return s, s.leave()
 	case screen.ReselectMsg:
 		// like h to the list, it never leaves an open composer
@@ -1165,9 +1343,9 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 
 		return s, s.leave()
 	case replyJumpMsg:
-		s.content.list.Select(s.replyJump(msg.direction))
+		s.content.thread.Select(s.replyJump(msg.direction))
 		// like moving near the end, it loads the next page of replies
-		if s.content.list.Cursor() >= s.content.list.Len()-3 {
+		if s.content.thread.Cursor() >= s.content.thread.Len()-3 {
 			return s.Update(moreMsg{})
 		}
 
@@ -1202,10 +1380,11 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case ui.WriteMsg:
 		return s.Update(submitMsg{})
 	case ui.QuitMsg:
-		if msg.Discard {
-			s.content.field.SetValue("")
+		if !msg.Discard {
+			return s.Update(closeMsg{})
 		}
 
+		s.content.field.SetValue("")
 		s.closeComposer()
 		return s, nil
 	case filterMsg:
@@ -1217,8 +1396,8 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case clearFilterMsg:
 		s.content.filter.Stop()
 		s.content.filter.Clear()
-		s.content.list.Reset(s.items()...)
-		return s, nil
+		s.content.feed.Reset(s.feedItems()...)
+		return s, s.peek()
 	case menuMsg:
 		s.menu = true
 		return s, nil
@@ -1262,8 +1441,9 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		return s, nil
 	case discardMsg:
 		if s.confirmDiscard {
-			s.confirmDiscard, s.private = false, false
+			s.confirmDiscard = false
 			s.content.field.SetValue("")
+			s.private = false
 			return s, nil
 		}
 
@@ -1275,7 +1455,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case previewMsg:
 		s.previewing, s.previewOffset = !s.previewing, 0
 		if s.previewing {
-			return s, s.loadImages(richText(s.draft()))
+			return s, s.loadMedia(media(richText(s.draft())))
 		}
 
 		return s, nil
@@ -1352,6 +1532,10 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		if s.composing {
 			return s, nil
 		}
+
+		if left, _ := ui.Split(s.width); left > 0 && !s.picking {
+			return s.clickPane(msg, msg.X < left)
+		}
 	case ui.UnfocusMsg:
 		// a click while typing the path cancels attaching
 		if s.attaching {
@@ -1402,22 +1586,24 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case listMsg:
 		s.loadingMore = false
 		s.next = msg.page.NextId
-		s.content.status.Set("")
+		s.content.status.Done()
 		if msg.append {
 			s.posts = append(s.posts, msg.page.Data...)
-			s.content.list.Set(s.items()...)
+			s.content.feed.Set(s.feedItems()...)
 			return s, nil
 		}
 
 		s.posts, s.fresh = msg.page.Data, 0
-		if s.pending == nil {
-			s.content.list.Reset(s.items()...)
-			return s, nil
+		clear(s.peeks)
+		if s.pending == nil || s.mode == modePost {
+			s.content.feed.Reset(s.feedItems()...)
+		} else {
+			s.content.feed.Set(s.feedItems()...)
+			s.selectPending()
 		}
 
-		s.content.list.Set(s.items()...)
-		s.selectPending()
-		return s, nil
+		s.peeked = nil
+		return s, s.peek()
 	case detailsMsg:
 		// drop details of a post left before they arrived. The post still open updates in place, so the cursor and any
 		// draft stay.
@@ -1425,14 +1611,14 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			return s, nil
 		}
 
-		s.picking = false
+		s.picking, s.loaded = false, true
 		s.details = msg.details
 		s.replies = msg.details.Replies.Data
 		s.repliesNext = msg.details.Replies.NextId
-		s.content.status.Set("")
-		s.content.list.Set(s.items()...)
+		s.content.status.Done()
+		s.content.thread.Set(s.threadItems()...)
 		s.selectPending()
-		return s, s.loadPictures(msg.details.Post)
+		return s, s.loadPictures()
 	case imageMsg:
 		// drop uploads of pictures that were left before downloading or got downloaded twice
 		if p, ok := s.pictures[msg.url]; !ok || p.done {
@@ -1449,8 +1635,8 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			s.rendered[msg.key] = msg.drawing
 		}
 
-		// rebuild items so the opened post shows the picture
-		s.content.list.Set(s.items()...)
+		// rebuild items so the thread shows the picture
+		s.content.thread.Set(s.threadItems()...)
 		return s, raw(msg.upload + s.place(p))
 	case repliesMsg:
 		s.loadingMore = false
@@ -1461,9 +1647,9 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 
 		s.replies = append(s.replies, msg.page.Data...)
 		s.repliesNext = msg.page.NextId
-		s.content.status.Set("")
-		s.content.list.Set(s.items()...)
-		return s, nil
+		s.content.status.Done()
+		s.content.thread.Set(s.threadItems()...)
+		return s, s.loadPictures()
 	case doneMsg:
 		s.submitting = false
 		if msg.err != nil {
@@ -1479,7 +1665,16 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			s.pending = &msg.posted.Id
 		}
 
-		return s, s.reload()
+		what := "reply sent"
+		switch {
+		case msg.edited != nil:
+			what = "saved"
+		case s.mode == modeList:
+			what = "posted"
+		}
+
+		cmd := s.reload()
+		return s, tea.Batch(cmd, s.content.status.Notice(what))
 	case deletedMsg:
 		s.deleting = false
 		if msg.err != nil {
@@ -1490,17 +1685,20 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		// a deleted reply or parent stays in the thread marked as deleted, and so does a deleted post with replies.
 		// Leaving the post before the delete finishes only reloads the list.
 		if s.mode == modeList || msg.id != s.details.Post.Id || len(s.replies) > 0 {
-			return s, s.reload()
+			cmd := s.reload()
+			return s, tea.Batch(cmd, s.content.status.Notice("deleted"))
 		}
 
 		if n := len(s.details.Upstream); n > 0 {
 			parent := s.details.Upstream[n-1]
 			freed := s.open(parent, s.details.Upstream[:n-1])
-			return s, tea.Batch(raw(freed), s.loadPictures(parent), s.loadDetails(parent.Descriptor()))
+			cmd := s.loadDetails(parent.Descriptor())
+			return s, tea.Batch(raw(freed), s.loadPictures(), cmd, s.content.status.Notice("deleted"))
 		}
 
 		model, back := s.Update(backMsg{})
-		return model, tea.Batch(back, model.(Screen).loadList(nil))
+		cmd := model.(Screen).loadList(nil)
+		return model, tea.Batch(back, cmd, s.content.status.Notice("deleted"))
 	case sharedMsg:
 		s.sharing = false
 		if msg.err != nil {
@@ -1508,7 +1706,13 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			return s, nil
 		}
 
-		return s, s.reload()
+		what := "shared with your friends"
+		if !msg.shared {
+			what = "no longer shared"
+		}
+
+		cmd := s.reload()
+		return s, tea.Batch(cmd, s.content.status.Notice(what))
 	case failedMsg:
 		s.loadingMore = false
 		s.confirmDelete = false
@@ -1520,7 +1724,8 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	if s.content.filter.Typing() {
 		changed, cmd := s.content.filter.Update(msg)
 		if changed {
-			s.content.list.Reset(s.items()...)
+			s.content.feed.Reset(s.feedItems()...)
+			cmd = tea.Batch(cmd, s.peek())
 		}
 
 		return s, cmd
@@ -1562,15 +1767,55 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.confirmDelete = false
 	}
 
-	_, cmd := s.content.list.Update(msg)
+	// the wheel scrolls the pane under the pointer
+	list := s.list()
+	if wheel, ok := msg.(ui.WheelMsg); ok && !s.picking {
+		if left, _ := ui.Split(s.width); left > 0 {
+			list = s.content.thread
+			if wheel.X < left {
+				list = s.content.feed
+			}
+		}
+	}
 
+	_, cmd := list.Update(msg)
+	if !ui.Moves(msg) {
+		return s, cmd
+	}
+
+	cmd = tea.Batch(cmd, s.peek())
 	// load the next page when the cursor gets close to the end, or the wheel scrolls the end on screen
-	if ui.Moves(msg) && (s.content.list.Cursor() >= s.content.list.Len()-3 || s.content.list.AtEnd()) {
+	if list == s.list() && (list.Cursor() >= list.Len()-3 || list.AtEnd()) {
 		model, more := s.Update(moreMsg{})
 		return model, tea.Batch(cmd, more)
 	}
 
 	return s, cmd
+}
+
+// clickPane handles a click on a wide screen. A click on the pane without the keys opens what it shows: the clicked
+// post of the feed, or the previewed post.
+func (s Screen) clickPane(msg ui.ClickMsg, feed bool) (screen.Model, tea.Cmd) {
+	switch {
+	case feed == (s.mode == modeList):
+		_, cmd := s.list().Update(msg)
+		return s, tea.Batch(cmd, s.peek())
+	case feed:
+		s.content.feed.Update(msg)
+		return s, tea.Batch(s.leaveFor(s.content.feed.Cursor()), screen.Send(ui.InteractMsg{}))
+	case s.peeked != nil:
+		s.content.thread.Update(msg)
+		return s, screen.Send(OpenMsg{Post: s.peeked.Post})
+	}
+
+	return s, nil
+}
+
+// leaveFor goes back to the feed with item i selected.
+func (s *Screen) leaveFor(i int) tea.Cmd {
+	cmd := s.leave()
+	s.content.feed.Select(i)
+	return tea.Batch(cmd, s.peek())
 }
 
 func (s Screen) hasMore() bool {

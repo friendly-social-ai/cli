@@ -88,7 +88,7 @@ func run() int {
 	faces := person.NewFaces(client, graphics)
 	screens := []screen.Model{
 		home.New(),
-		community.New(community.NewService(client), graphics, settings.Images == "off", settings.Indentation(homeDir)),
+		community.New(community.NewService(client), graphics, faces, settings.Images == "off", settings.Indentation(homeDir)),
 		activity.New(activity.NewService(client)),
 		people.New(people.NewService(client), faces),
 		profile.New(profile.NewService(client), faces),

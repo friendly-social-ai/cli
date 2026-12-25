@@ -142,11 +142,11 @@ func (w Wrapper) update(msg tea.Msg) (Wrapper, tea.Cmd) {
 			switch msg.Button {
 			case tea.MouseWheelDown:
 				return w, func() tea.Msg {
-					return ui.WheelMsg{Direction: ui.DirectionDown}
+					return ui.WheelMsg{Direction: ui.DirectionDown, X: msg.X}
 				}
 			case tea.MouseWheelUp:
 				return w, func() tea.Msg {
-					return ui.WheelMsg{Direction: ui.DirectionUp}
+					return ui.WheelMsg{Direction: ui.DirectionUp, X: msg.X}
 				}
 			}
 		}

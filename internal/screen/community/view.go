@@ -13,6 +13,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"git.getfriend.ly/ai/cli/internal/keys"
+	"git.getfriend.ly/ai/cli/internal/person"
 	"git.getfriend.ly/ai/cli/internal/screen"
 	"git.getfriend.ly/ai/cli/internal/ui"
 	sdk "git.getfriend.ly/ai/golang-sdk"
@@ -29,11 +30,15 @@ var (
 	inlineLinkPattern = regexp.MustCompile(`\[([^\]]*)\]\([^)\s]*\)`)
 	// blockMarkPattern matches heading, quote and list marks starting a line.
 	blockMarkPattern = regexp.MustCompile(`^(#{1,6}|>|[-*+]|\d+\.)\s+`)
+	// headingPattern matches text that starts with a heading.
+	headingPattern = regexp.MustCompile(`^#{1,6}\s`)
 	// inlineMarks removes bold and code marks.
 	inlineMarks = strings.NewReplacer("**", "", "__", "", "`", "")
 	// shortcodeQueryPattern matches a shortcode being typed at the end of text and captures its name. The colon starts
 	// a word, so times like 10:30 and links don't count.
 	shortcodeQueryPattern = regexp.MustCompile(`(?:^|\s):([A-Za-z0-9_+-]{2,})$`)
+	// emphasisPattern matches text between single stars or underscores and captures what comes before it and the text.
+	emphasisPattern = regexp.MustCompile(`(^|[\s("'])(?:\*([^\s*](?:[^*]*[^\s*])?)\*|_([^\s_](?:[^_]*[^\s_])?)_)`)
 	// entityPattern matches the markdown image that refers to an entity of rich text and captures its id.
 	entityPattern = regexp.MustCompile(`!\[[^\]]*\]\(` + regexp.QuoteMeta(sdk.RichEntityURLPrefix) + `(\d+)\)`)
 	// markdownEscaper escapes the characters that markdown can read as marks.
@@ -56,41 +61,52 @@ const (
 	mentionNameLimit = 20
 )
 
-// items builds elements of the current mode. List mode shows posts. Post mode shows the opened post and its replies.
-// View shows the parents above the list.
-func (s Screen) items() []ui.Component {
+// feedItems builds a button for each listed post.
+func (s Screen) feedItems() []ui.Component {
 	var items []ui.Component
-	if s.picking {
-		for _, l := range links(postText(s.details.Post)) {
-			title := ui.BoldStyle.Render(ansi.Truncate(l.label, s.textWidth(), "…"))
-			if l.label != l.url {
-				title += "\n" + ui.MutedStyle.Render(ansi.Truncate(l.url, s.textWidth(), "…"))
-			}
-
-			items = append(items, ui.NewButton(title, screen.Send(openLinkAction(l))))
-		}
-
-		return items
+	for _, post := range s.listed() {
+		items = append(items, ui.NewButton(s.feedRow(post), screen.Send(OpenMsg{Post: post})))
 	}
 
-	if s.mode == modeList {
-		for _, post := range s.listed() {
-			items = append(items, s.postButton(post, ""))
-		}
+	return items
+}
 
-		return items
+// threadItems builds the post of the thread and its replies, all in full.
+func (s Screen) threadItems() []ui.Component {
+	post, replies, ok := s.thread()
+	if !ok {
+		return nil
 	}
 
-	items = append(items, ui.NewLabel(s.opened()))
-	for _, reply := range s.replies {
+	count := 0
+	for _, reply := range replies {
+		count += len(reply.Posts())
+	}
+
+	items := []ui.Component{ui.NewLabel(s.opened(post, count))}
+	for _, reply := range replies {
 		for i, post := range reply.Posts() {
-			indent := ""
-			if i > 0 {
-				indent = ui.MutedStyle.Render("│ ")
-			}
-
-			items = append(items, s.postButton(post, indent))
+			items = append(items, ui.NewButton(s.replyRow(post, i > 0), screen.Send(OpenMsg{Post: post})))
 		}
+	}
+
+	return items
+}
+
+// linkItems builds a button for each link of the opened post while the user picks one.
+func (s Screen) linkItems() []ui.Component {
+	if !s.picking {
+		return nil
+	}
+
+	var items []ui.Component
+	for _, l := range links(postText(s.details.Post)) {
+		title := ui.BoldStyle.Render(ansi.Truncate(l.label, s.textWidth(), "…"))
+		if l.label != l.url {
+			title += "\n" + ui.MutedStyle.Render(ansi.Truncate(l.url, s.textWidth(), "…"))
+		}
+
+		items = append(items, ui.NewButton(title, screen.Send(openLinkAction(l))))
 	}
 
 	return items
@@ -121,7 +137,7 @@ func (s Screen) actions() []ui.Action {
 	}
 
 	if s.picking {
-		l := links(postText(s.details.Post))[s.content.list.Cursor()]
+		l := links(postText(s.details.Post))[s.content.links.Cursor()]
 		return []ui.Action{
 			{Key: keys.Bind("open", keys.Navigation.Open)},
 			{Key: keys.Bind("copy link", keys.Community.Copy), Msg: copyMsg{text: l.url, what: "link"}},
@@ -138,7 +154,7 @@ func (s Screen) actions() []ui.Action {
 
 	if s.composing && s.confirmDiscard {
 		return []ui.Action{
-			{Key: keys.Bind("confirm discard", keys.Community.Discard), Msg: discardMsg{}},
+			{Key: keys.Bind("discard", keys.Community.Discard), Msg: discardMsg{}},
 			{Key: keys.Bind("cancel", keys.Common.Cancel), Msg: cancelDiscardMsg{}},
 		}
 	}
@@ -173,10 +189,10 @@ func (s Screen) actions() []ui.Action {
 		if insert.Msg != nil {
 			return append(actions,
 				insert,
-				ui.Action{Key: keys.Bind("next", keys.Common.NextSuggestion), Msg: chooseMsg{step: 1}},
-				ui.Action{Key: keys.Bind("previous", keys.Common.PreviousSuggestion), Msg: chooseMsg{step: -1}},
 				ui.Action{Key: keys.Bind("hide", keys.Common.Cancel), Msg: hideSuggestionsMsg{}},
 				post,
+				ui.Action{Key: keys.Bind("next", keys.Common.NextSuggestion), Msg: chooseMsg{step: 1}},
+				ui.Action{Key: keys.Bind("previous", keys.Common.PreviousSuggestion), Msg: chooseMsg{step: -1}},
 				ui.Action{Key: keys.Bind("menu", keys.Community.Menu), Msg: menuMsg{}})
 		}
 
@@ -193,19 +209,83 @@ func (s Screen) actions() []ui.Action {
 		return actions
 	}
 
-	var actions []ui.Action
-	if s.content.list.Scrollable() {
-		actions = append(actions, ui.Action{Key: keys.Hint("scroll", keys.Label(keys.Navigation.HalfPageDown, keys.Navigation.HalfPageUp, "/"))})
+	if s.confirmDelete {
+		return []ui.Action{
+			{Key: keys.Bind("delete", keys.Community.Delete), Msg: deleteMsg{}},
+			{Key: keys.Bind("keep", keys.Common.Cancel), Msg: cancelDeleteMsg{}},
+		}
 	}
 
-	switch {
-	case s.mode == modePost && s.content.list.Cursor() == 0:
-		if s.details.Post.Deleted() {
-			break
+	if s.mode == modeList {
+		return s.feedActions()
+	}
+
+	return s.threadActions()
+}
+
+// feedActions builds keys of the feed. The footer shows the first ones, so the most used come first.
+func (s Screen) feedActions() []ui.Action {
+	var actions []ui.Action
+	post, ok := s.selected()
+	if ok {
+		actions = append(actions, ui.Action{Key: keys.Bind("read", keys.Navigation.Open)})
+	}
+
+	actions = append(actions, ui.Action{Key: keys.Bind("new post", keys.Community.NewPost), Msg: composeMsg{}})
+	if s.content.filter.Query() != "" {
+		actions = append(actions, ui.Action{Key: keys.Bind("clear filter", keys.Common.Cancel), Msg: clearFilterMsg{}})
+	}
+
+	actions = append(actions,
+		ui.Action{Key: keys.Bind("filter", keys.Common.Filter), Msg: filterMsg{}},
+		ui.Action{Key: keys.Bind("refresh", keys.Common.Refresh), Msg: refreshMsg{}})
+	if ok {
+		actions = append(actions, s.postActions(post)...)
+	}
+
+	return actions
+}
+
+// threadActions builds keys of the opened post and its replies, the most used first like feedActions.
+func (s Screen) threadActions() []ui.Action {
+	actions := []ui.Action{{Key: keys.Bind("reply", keys.Community.Reply), Msg: composeMsg{}}}
+	first := s.content.thread.Cursor() == 0
+	if !first {
+		actions = append(actions, ui.Action{Key: keys.Bind("open", keys.Navigation.Open)})
+	}
+
+	// h goes up one level. From the top of the thread it goes back to where the post was opened. Two or more levels
+	// deep, H opens the root of the thread.
+	desc := "back"
+	if len(s.details.Upstream) > 0 || len(s.stack) > 0 {
+		desc = "to parent"
+	}
+
+	actions = append(actions, ui.Action{Key: keys.Bind(desc, keys.Navigation.Back, keys.Common.Cancel), Msg: backMsg{}})
+	if len(s.details.Upstream) > 1 {
+		actions = append(actions, ui.Action{Key: keys.Bind("to root", keys.Community.Root), Msg: rootMsg{}})
+	}
+
+	post, _ := s.cursorPost()
+	if s.owns(post) && !post.Deleted() {
+		actions = append(actions, ui.Action{Key: keys.Bind("edit", keys.Community.Edit), Msg: editMsg{}})
+		if !s.deleting {
+			actions = append(actions, ui.Action{Key: keys.Bind("delete", keys.Community.Delete), Msg: deleteMsg{}})
+		}
+	}
+
+	if first && s.shareable() && !s.sharing {
+		desc := "share"
+		if s.sharedByUser() {
+			desc = "unshare"
 		}
 
-		// with the cursor on the opened post, a single link opens right away and several open a picker
-		switch found := links(postText(s.details.Post)); len(found) {
+		actions = append(actions, ui.Action{Key: keys.Bind(desc, keys.Community.Share), Msg: shareMsg{}})
+	}
+
+	// with the cursor on the opened post, a single link opens right away and several open a picker
+	if first {
+		switch found := links(postText(post)); len(found) {
 		case 0:
 		case 1:
 			desc := "open link"
@@ -217,84 +297,58 @@ func (s Screen) actions() []ui.Action {
 		default:
 			actions = append(actions, ui.Action{Key: keys.Bind("links", keys.Community.Links), Msg: pickMsg{}})
 		}
-	case s.content.list.Len() > 0:
-		actions = append(actions, ui.Action{Key: keys.Bind("open", keys.Navigation.Open)})
 	}
 
-	// J and K skip the rest of a chain, so they only differ from j and k when a reply is a chain
-	if s.mode == modePost && len(s.replyStarts()) < s.content.list.Len() {
+	actions = append(actions, s.postActions(post)...)
+	// J and K skip the rest of a long post and of a chain
+	if len(s.replies) > 0 {
 		actions = append(actions,
 			ui.Action{Key: keys.Bind("next reply", keys.Community.NextReply), Msg: replyJumpMsg{direction: ui.DirectionDown}},
 			ui.Action{Key: keys.Bind("previous reply", keys.Community.PreviousReply), Msg: replyJumpMsg{direction: ui.DirectionUp}})
 	}
 
-	if post, ok := s.cursorPost(); ok && !post.Deleted() {
-		actions = append(actions, ui.Action{Key: keys.Bind("copy", keys.Community.Copy), Msg: copyMsg{text: postText(post), what: "post"}})
-		if post.Owner != nil && !s.owns(post) {
-			actions = append(actions, ui.Action{Key: keys.Bind("author", keys.Community.Author), Msg: authorMsg{owner: *post.Owner}})
-		}
+	return append(actions, ui.Action{Key: keys.Bind("refresh", keys.Common.Refresh), Msg: refreshMsg{}})
+}
+
+// postActions builds keys that work on any selected post.
+func (s Screen) postActions(post sdk.CommunityPost) []ui.Action {
+	if post.Deleted() {
+		return nil
 	}
 
-	refresh := ui.Action{Key: keys.Bind("refresh", keys.Common.Refresh), Msg: refreshMsg{}}
-	if s.mode == modeList {
-		actions = append(actions,
-			ui.Action{Key: keys.Bind("new post", keys.Community.NewPost), Msg: composeMsg{}},
-			ui.Action{Key: keys.Bind("filter", keys.Common.Filter), Msg: filterMsg{}},
-			refresh)
-		if s.content.filter.Query() != "" {
-			actions = append(actions, ui.Action{Key: keys.Bind("clear", keys.Common.Cancel), Msg: clearFilterMsg{}})
-		}
-
-		return actions
+	var actions []ui.Action
+	actions = append(actions, ui.Action{Key: keys.Bind("copy text", keys.Community.Copy), Msg: copyMsg{text: postText(post), what: "post"}})
+	if post.Owner != nil && !s.owns(post) {
+		actions = append(actions, ui.Action{Key: keys.Bind("author", keys.Community.Author), Msg: authorMsg{owner: *post.Owner}})
 	}
 
-	if s.confirmDelete {
-		return append(actions,
-			ui.Action{Key: keys.Bind("confirm delete", keys.Community.Delete), Msg: deleteMsg{}},
-			ui.Action{Key: keys.Bind("cancel", keys.Common.Cancel), Msg: cancelDeleteMsg{}})
+	return actions
+}
+
+const newThreadQuestion = "This reply starts a new thread, which can make the conversation harder to follow. Send it?"
+
+// Question returns what the screen asks to confirm, or "".
+func (s Screen) Question() string {
+	switch {
+	case s.confirmDelete:
+		return "Delete this post?"
+	case s.composing && s.confirmDiscard:
+		return "Discard this draft?"
+	case s.composing && s.confirmThread:
+		return newThreadQuestion
 	}
 
-	actions = append(actions, ui.Action{Key: keys.Bind("reply", keys.Community.Reply), Msg: composeMsg{}})
-	if s.content.list.Cursor() == 0 && s.shareable() && !s.sharing {
-		desc := "share"
-		if s.sharedByUser() {
-			desc = "unshare"
-		}
-
-		actions = append(actions, ui.Action{Key: keys.Bind(desc, keys.Community.Share), Msg: shareMsg{}})
-	}
-
-	if post, ok := s.cursorPost(); ok && s.owns(post) && !post.Deleted() {
-		actions = append(actions, ui.Action{Key: keys.Bind("edit", keys.Community.Edit), Msg: editMsg{}})
-		if !s.deleting {
-			actions = append(actions, ui.Action{Key: keys.Bind("delete", keys.Community.Delete), Msg: deleteMsg{}})
-		}
-	}
-
-	// h goes up one level. From the top of the thread it goes to the list. Two or more levels deep, H opens the root
-	// of the thread.
-	actions = append(actions, refresh)
-	if len(s.details.Upstream) > 1 {
-		return append(actions,
-			ui.Action{Key: keys.Bind("to parent", keys.Navigation.Back, keys.Common.Cancel), Msg: backMsg{}},
-			ui.Action{Key: keys.Bind("to root", keys.Community.Root), Msg: rootMsg{}})
-	}
-
-	if len(s.details.Upstream) > 0 || len(s.stack) > 0 {
-		return append(actions, ui.Action{Key: keys.Bind("to parent", keys.Navigation.Back, keys.Common.Cancel), Msg: backMsg{}})
-	}
-
-	return append(actions, ui.Action{Key: keys.Bind("to list", keys.Navigation.Back, keys.Common.Cancel), Msg: backMsg{}})
+	return ""
 }
 
 // Reselect describes what picking the community tab again does, for the router to show with the tab key. It is
-// empty in the list, with the composer open, and where h already goes to the list.
+// empty in the feed, with the composer open, and where h already goes to the feed.
 func (s Screen) Reselect() string {
-	if s.mode == modeList || s.composing || len(s.details.Upstream) == 0 && len(s.stack) == 0 {
+	if s.mode == modeList || s.composing || s.from == "" && len(s.details.Upstream) == 0 && len(s.stack) == 0 {
 		return ""
 	}
 
-	return "to list"
+	return "to feed"
 }
 
 // openLinkAction returns the message that opens l. Images open in the image viewer, other links in the browser.
@@ -403,65 +457,115 @@ func (s Screen) Context() string {
 	return ""
 }
 
-// Position returns the selected item, counting from 1, and the number of items. The footer shows both. In post mode,
-// only the posts below the opened post count, so the opened post is 0.
+// Position returns the selected item, counting from 1, and the number of items. The footer shows both. In a thread only
+// the replies count, so the opened post is 0.
 func (s Screen) Position() (int, int) {
+	list := s.list()
 	if s.mode == modePost && !s.picking {
-		return s.content.list.Cursor(), s.content.list.Len() - 1
+		return list.Cursor(), list.Len() - 1
 	}
 
-	return s.content.list.Cursor() + 1, s.content.list.Len()
+	return list.Cursor() + 1, list.Len()
 }
 
 func (s Screen) Status() *ui.Status {
 	return s.content.status
 }
 
+// feedWidth returns the width of the feed text.
+func (s Screen) feedWidth() int {
+	return ui.ListWidth(s.width)
+}
+
+// textWidth returns the width of the thread text.
 func (s Screen) textWidth() int {
-	if s.width == 0 {
-		return 74
-	}
-
-	return max(s.width-6, 20)
+	return ui.ReadingWidth(s.width)
 }
 
-func (s Screen) postButton(post sdk.CommunityPost, indent string) *ui.Button {
-	width := s.textWidth() - lipgloss.Width(indent)
-	line := FirstLine(post)
+// mediaWidth returns the width images fit into. A reply in a chain has the least room, and every image fits there.
+func (s Screen) mediaWidth() int {
+	return max(s.textWidth()-person.Gutter-2, 10)
+}
+
+const (
+	// excerptRows is the number of text lines a post takes in the feed beside its preview.
+	excerptRows = 2
+	// feedRows is the number of text lines a post takes in the feed when there is no preview.
+	feedRows = 6
+)
+
+// feedRow renders post for the feed: its author and time, the start of its text and who replied.
+func (s Screen) feedRow(post sdk.CommunityPost) string {
+	width := s.feedWidth() - person.Gutter
+	text := excerpt(post, width, excerptRows)
+	if !s.wide() {
+		text = opening(s.markdown, post, width, feedRows)
+	}
+
+	lines := []string{ui.Spread(styledMeta(post), ui.MutedStyle.Render(Age(post.Instant)), width), text}
+	if len(post.ReplyPreviews) > 0 {
+		lines = append(lines, ui.MutedStyle.Render(ansi.Truncate("↳ "+person.Names(post.ReplyPreviews), width, "…")))
+	}
+
+	return s.faces.Beside(post.Owner, strings.Join(lines, "\n"))
+}
+
+// opening renders the first rows lines of post as markdown. A longer post ends in an ellipsis.
+func opening(markdown *ui.Markdown, post sdk.CommunityPost, width, rows int) string {
 	if post.Deleted() {
-		line = ui.MutedStyle.Render(line)
+		return ui.MutedStyle.Render("this post was deleted")
 	}
 
-	// a new reply shows as a dot after the meta, like the web. The meta truncates 2 cells earlier to make room for it.
-	meta := styledMeta(post)
-	if post.NewUnreadId != nil {
-		meta = ansi.Truncate(meta, width-2, "…") + " " + ui.AccentStyle.Render("●")
+	lines := strings.Split(renderBody(markdown, postText(post), width, nil), "\n")
+	if len(lines) <= rows {
+		return strings.Join(lines, "\n")
 	}
 
-	title := indent + ansi.Truncate(meta, width, "…") + "\n" +
-		indent + ansi.Truncate(line, width, "…")
+	lines = lines[:rows-1]
+	for len(lines) > 1 && strings.TrimSpace(ansi.Strip(lines[len(lines)-1])) == "" {
+		lines = lines[:len(lines)-1]
+	}
 
-	return ui.NewButton(title, screen.Send(OpenMsg{Post: post}))
+	return strings.Join(lines, "\n") + ansi.ResetStyle + "\n" + ui.MutedStyle.Render("…")
 }
 
-// styledMeta returns author and details of post, with the author in bold.
+// replyRow renders a reply in full. A reply inside a chain is indented under the first one.
+func (s Screen) replyRow(post sdk.CommunityPost, chained bool) string {
+	indent := ""
+	if chained {
+		indent = lipgloss.NewStyle().Foreground(ui.ColorBorder).Render("│ ")
+	}
+
+	width := s.textWidth() - person.Gutter - lipgloss.Width(indent)
+	head := ansi.Truncate(styledMeta(post)+"  "+ui.MutedStyle.Render(Age(post.Instant)), width, "…")
+	view := s.faces.Beside(post.Owner, head+"\n"+s.postBody(post, width))
+	return indent + strings.ReplaceAll(view, "\n", "\n"+indent)
+}
+
+// styledMeta returns the author of post in bold, its tags and a dot when it has a new reply.
 func styledMeta(post sdk.CommunityPost) string {
-	author, details := metaParts(post)
-	return ui.BoldStyle.Render(author) + ui.Frozen(!post.Deleted() && post.Owner.IsFrozen) + ui.MutedStyle.Render(" · "+details)
-}
-
-func metaParts(post sdk.CommunityPost) (string, string) {
-	if post.Deleted() {
-		return "[deleted]", Ago(post.Instant)
+	author, _ := metaParts(post)
+	meta := ui.BoldStyle.Render(author) + ui.Frozen(!post.Deleted() && post.Owner.IsFrozen)
+	if post.NewUnreadId != nil {
+		meta += " " + ui.AccentStyle.Render("●")
 	}
 
-	parts := []string{Ago(post.Instant)}
+	if tags := tags(post); len(tags) > 0 {
+		meta += "  " + ui.MutedStyle.Render(strings.Join(tags, " · "))
+	}
+
+	return meta
+}
+
+// tags returns the labels of post: private, edited and who shared it.
+func tags(post sdk.CommunityPost) []string {
+	var tags []string
 	if post.Private {
-		parts = append(parts, "private")
+		tags = append(tags, "private")
 	}
 
 	if post.Edited {
-		parts = append(parts, "edited")
+		tags = append(tags, "edited")
 	}
 
 	if sharers := post.SharedBy; len(sharers) > 0 {
@@ -470,9 +574,23 @@ func metaParts(post sdk.CommunityPost) (string, string) {
 			via += fmt.Sprintf(" +%d", len(sharers)-1)
 		}
 
-		parts = append(parts, via)
+		tags = append(tags, via)
 	}
 
+	return tags
+}
+
+// Age returns the time since t without the word ago, like 5m.
+func Age(t time.Time) string {
+	return strings.TrimPrefix(strings.TrimSuffix(Ago(t), " ago"), "just ")
+}
+
+func metaParts(post sdk.CommunityPost) (string, string) {
+	if post.Deleted() {
+		return "[deleted]", Ago(post.Instant)
+	}
+
+	parts := append([]string{Ago(post.Instant)}, tags(post)...)
 	if previews := post.ReplyPreviews; len(previews) > 0 {
 		replies := "replies from " + previews[0].Nickname.Value()
 		if len(previews) > 1 {
@@ -563,8 +681,52 @@ func FirstLine(post sdk.CommunityPost) string {
 	}
 
 	line, _, _ := strings.Cut(text, "\n")
+	return plainLine(line)
+}
+
+// plainLine returns a line of markdown without its marks.
+func plainLine(line string) string {
 	line = blockMarkPattern.ReplaceAllString(line, "")
-	return ui.Emojize(inlineMarks.Replace(ui.PlainMath(inlineLinkPattern.ReplaceAllString(line, "$1"))))
+	line = inlineMarks.Replace(ui.PlainMath(inlineLinkPattern.ReplaceAllString(line, "$1")))
+	return ui.Emojize(emphasisPattern.ReplaceAllString(line, "$1$2$3"))
+}
+
+// excerpt returns the start of post text without markdown marks, wrapped to width and cut to rows lines. A heading at
+// its start shows in bold.
+func excerpt(post sdk.CommunityPost, width, rows int) string {
+	first := FirstLine(post)
+	if post.Deleted() {
+		return ui.MutedStyle.Render(ansi.Truncate(first, width, "…"))
+	}
+
+	lines := strings.Split(ansi.Wrap(first, width, ""), "\n")
+	text := strings.TrimSpace(post.Rich.Markdown)
+	// text after display math would repeat parts of the math, so the math shows alone
+	if blocks := ui.DisplayMath(text); len(blocks) == 0 || blocks[0].Start > 0 {
+		text = mentions(*post.Rich, func(user sdk.UserDetails) string { return "@" + mentionName(user) })
+		text = imagePattern.ReplaceAllString(mediaTagPattern.ReplaceAllString(text, "[$1]"), "[image]")
+		_, rest, _ := strings.Cut(strings.TrimSpace(text), "\n")
+		for line := range strings.SplitSeq(rest, "\n") {
+			if len(lines) > rows {
+				break
+			}
+
+			if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "```") && line != "$$" {
+				lines = append(lines, strings.Split(ansi.Wrap(plainLine(line), width, ""), "\n")...)
+			}
+		}
+	}
+
+	if len(lines) > rows {
+		lines = lines[:rows]
+		lines[rows-1] = ansi.Truncate(lines[rows-1], width-1, "") + "…"
+	}
+
+	if headingPattern.MatchString(text) {
+		lines[0] = ui.BoldStyle.Render(lines[0])
+	}
+
+	return strings.Join(lines, "\n")
 }
 
 // Ago returns a short relative time for t, like "5m ago" or "3d ago", or its date when older than a week. Dates of past
@@ -587,29 +749,6 @@ func Ago(t time.Time) string {
 	return t.Local().Format("Jan 2")
 }
 
-func (s Screen) header() string {
-	if s.picking {
-		return ui.MutedStyle.Render("links in this post")
-	}
-
-	return ""
-}
-
-// attachment renders what belongs to the selected post under it in post mode: the reply or edit composer, or the
-// delete confirmation. The new post composer belongs to no post and shows above the list.
-func (s Screen) attachment() string {
-	switch {
-	case s.mode != modePost:
-		return ""
-	case s.composing:
-		return s.composer()
-	case s.confirmDelete:
-		return ui.DangerStyle.Render("Delete this post? Press " + keys.Community.Delete.Key() + " again to confirm.")
-	}
-
-	return ""
-}
-
 // freshNotice renders the number of new posts and the key that loads them.
 func (s Screen) freshNotice() string {
 	posts := "posts"
@@ -628,53 +767,162 @@ func (s Screen) parents() string {
 	upstream := s.details.Upstream
 	var lines []string
 	if hidden := len(upstream) - parentLimit; hidden > 0 {
-		lines = append(lines, ui.MutedStyle.Render(fmt.Sprintf("↑ %d more · root %d levels up", hidden, len(upstream))))
+		lines = append(lines, "  "+ui.MutedStyle.Render(fmt.Sprintf("↑ %d more · root %d levels up", hidden, len(upstream))))
 		upstream = upstream[hidden:]
 	}
 
-	for _, post := range upstream {
+	for i, post := range upstream {
+		// the nearest parent is what the opened post replies to, so it shows more on a screen with room
+		if i == len(upstream)-1 && s.height >= 20 {
+			lines = append(lines, "  "+strings.ReplaceAll(parent(s.faces, post, s.textWidth()), "\n", "\n  "))
+			continue
+		}
+
 		author, _ := metaParts(post)
-		lines = append(lines, ui.MutedStyle.Render(ansi.Truncate("↑ "+author+": "+FirstLine(post), s.textWidth(), "…")))
+		lines = append(lines, "  "+ui.MutedStyle.Render(ansi.Truncate("↑ "+author+": "+FirstLine(post), s.textWidth(), "…")))
 	}
 
 	return strings.Join(lines, "\n")
 }
 
-// opened renders the opened post in full, as the first item in post mode.
-func (s Screen) opened() string {
-	post := s.details.Post
-	body := ui.MutedStyle.Render("this post was deleted")
-	if !post.Deleted() {
-		body = s.body(postText(post))
-	}
-
-	return ansi.Truncate(styledMeta(post), s.textWidth(), "…") + "\n" + body
+// parent renders the start of the post that another one replies to.
+func parent(faces *person.Faces, post sdk.CommunityPost, width int) string {
+	width -= person.Gutter
+	return faces.Beside(post.Owner, ansi.Truncate(styledMeta(post)+"  "+ui.MutedStyle.Render(Age(post.Instant)), width, "…")+
+		"\n"+excerpt(post, width, 3))
 }
 
-// body renders post text as markdown wrapped to screen width and draws its images and display math in place. Video
-// and audio show as links.
-func (s Screen) body(text string) string {
+// repliesHeading renders what goes between a post and its replies: a line, their count and, for a post that others
+// shared, why some can be missing.
+func repliesHeading(post sdk.CommunityPost, replies int, more bool, width int) string {
+	count := fmt.Sprintf("%d replies", replies)
+	switch {
+	case replies == 0:
+		count = "no replies yet"
+	case more:
+		count = fmt.Sprintf("%d+ replies", replies)
+	case replies == 1:
+		count = "1 reply"
+	}
+
+	heading := ui.Rule(width) + "\n" + ui.MutedStyle.Render(count)
+	if len(post.SharedBy) > 0 {
+		heading += ui.MutedStyle.Render(ansi.Truncate(" · shared beyond friends, you see replies from your network", width-lipgloss.Width(count), "…"))
+	}
+
+	return heading
+}
+
+// repliesKnown reports whether the replies of the thread have loaded, and whether there are more pages of them.
+func (s Screen) repliesKnown() (known, more bool) {
+	if s.mode == modePost {
+		return s.loaded, s.repliesNext != nil
+	}
+
+	details, known := s.peeks[s.peeked.Post.Id]
+	return known, known && details.Replies.NextId != nil
+}
+
+// opened renders the post of the thread in full, as its first item, with a heading under it for the replies.
+func (s Screen) opened(post sdk.CommunityPost, replies int) string {
+	width := s.textWidth()
+	if s.mode == modePost {
+		// reading it clears the dot
+		post.NewUnreadId = nil
+	}
+
+	head := s.faces.Beside(post.Owner, ansi.Truncate(styledMeta(post), width-person.Gutter, "…")+"\n"+ui.MutedStyle.Render(Ago(post.Instant)))
+	view := head + "\n\n" + s.postBody(post, width)
+	if known, more := s.repliesKnown(); known {
+		view += "\n\n" + repliesHeading(post, replies, more, width)
+	}
+
+	return view
+}
+
+// postBody renders the text of post in full, wrapped to width.
+func (s Screen) postBody(post sdk.CommunityPost, width int) string {
+	if post.Deleted() {
+		return ui.MutedStyle.Render("this post was deleted")
+	}
+
+	return s.body(postText(post), width)
+}
+
+// body renders post text as markdown wrapped to width and draws its images and display math in place.
+func (s Screen) body(text string, width int) string {
+	return renderBody(s.markdown, text, width, func(m medium, src string) string {
+		if m.math {
+			return s.math(m.key, src, width)
+		}
+
+		return s.picture(m.key)
+	})
+}
+
+// renderBody renders post text as markdown wrapped to width. draw renders each image and display math, given its source. A
+// nil draw shows images as [image] and math as text. Video and audio show as links.
+func renderBody(markdown *ui.Markdown, text string, width int, draw func(m medium, src string) string) string {
+	if draw == nil {
+		draw = func(m medium, src string) string {
+			if m.math {
+				return markdown.Render(src, width)
+			}
+
+			return ui.MutedStyle.Render("[image]")
+		}
+	}
+
 	text = mediaTagPattern.ReplaceAllString(text, "[$1]($2)")
 	var parts []string
 	last := 0
 	for _, m := range media(text) {
 		if segment := strings.TrimSpace(text[last:m.start]); segment != "" {
-			parts = append(parts, s.markdown.Render(segment, s.textWidth()))
+			parts = append(parts, markdown.Render(segment, width))
 		}
 
-		if m.math {
-			parts = append(parts, s.math(m.key, text[m.start:m.end]))
-		} else {
-			parts = append(parts, s.picture(m.key))
-		}
+		parts = append(parts, draw(m, text[m.start:m.end]))
 		last = m.end
 	}
 
 	if segment := strings.TrimSpace(text[last:]); segment != "" {
-		parts = append(parts, s.markdown.Render(segment, s.textWidth()))
+		parts = append(parts, markdown.Render(segment, width))
 	}
 
 	return strings.Join(parts, "\n")
+}
+
+// Reading renders a post with what it replies to and its replies, for a pane beside a list on another screen. Images
+// show as [image]. Nil details mean they didn't load yet, and the post shows alone.
+func Reading(faces *person.Faces, markdown *ui.Markdown, post sdk.CommunityPost, details *sdk.CommunityPostDetails, width int) string {
+	var parts []string
+	if details != nil {
+		post = details.Post
+		if n := len(details.Upstream); n > 0 {
+			parts = append(parts, parent(faces, details.Upstream[n-1], width), ui.Rule(width))
+		}
+	}
+
+	parts = append(parts, faces.Beside(post.Owner, ansi.Truncate(styledMeta(post), width-person.Gutter, "…")+"\n"+ui.MutedStyle.Render(Ago(post.Instant))))
+	if post.Deleted() {
+		parts = append(parts, ui.MutedStyle.Render("this post was deleted"))
+	} else {
+		parts = append(parts, renderBody(markdown, postText(post), width, nil))
+	}
+
+	if details != nil {
+		var replies []string
+		for _, reply := range details.Replies.Data {
+			for _, post := range reply.Posts() {
+				replies = append(replies, parent(faces, post, width))
+			}
+		}
+
+		parts = append(parts, repliesHeading(post, len(replies), details.Replies.NextId != nil, width))
+		parts = append(parts, replies...)
+	}
+
+	return strings.Join(parts, "\n\n")
 }
 
 // medium is an image or display math of post text, at bytes start to end. key is the image URL, or mathKey of the
@@ -712,13 +960,13 @@ func mathKey(tex string) string {
 
 // math draws display math src centered, as the web does. It shows src rendered as markdown until the image is ready,
 // or when it can't be drawn.
-func (s Screen) math(key, src string) string {
+func (s Screen) math(key, src string, width int) string {
 	p, ok := s.pictures[key]
 	if !ok || p.id == 0 {
-		return s.markdown.Render(src, s.textWidth())
+		return s.markdown.Render(src, width)
 	}
 
-	indent := strings.Repeat(" ", max(s.textWidth()-p.cols, 0)/2)
+	indent := strings.Repeat(" ", max(width-p.cols, 0)/2)
 	return indent + strings.ReplaceAll(ui.Placeholder(p.id, p.cols, p.rows), "\n", "\n"+indent)
 }
 
@@ -741,26 +989,26 @@ func (s Screen) picture(url string) string {
 	}
 
 	rows := s.imageRows()
-	key := renderedKey(url, s.textWidth(), rows)
+	key := renderedKey(url, s.mediaWidth(), rows)
 	if drawing, ok := s.rendered[key]; ok {
 		return drawing
 	}
 
-	drawing := ui.RenderImage(p.img, s.textWidth(), rows)
+	drawing := ui.RenderImage(p.img, s.mediaWidth(), rows)
 	s.rendered[key] = drawing
 	return drawing
 }
 
-// composer renders the text field pinned above the list, and the path prompt or the menu below it.
+// composer renders the text field docked under the thread, and the path prompt or the menu below it.
 func (s Screen) composer() string {
-	// leave room for input border and padding
-	s.content.field.SetWidth(s.textWidth() - 4)
+	// lines wrap where they will in the thread, and the border and padding take the margins around it
+	s.content.field.SetWidth(s.textWidth())
 	// the draft grows up to the rows the preview shows
 	s.content.field.SetMaxRows(s.previewRows())
 	// one cell narrower than the text field, since a single line input draws an extra cell for the cursor
-	s.content.prompt.Raw().SetWidth(s.textWidth() - 5)
+	s.content.prompt.Raw().SetWidth(s.textWidth() - 1)
 
-	title, placeholder := "new post", "Write a post"
+	title, placeholder := "new post", "What's on your mind?"
 	switch {
 	case s.privatePost():
 		title = "new private post"
@@ -768,7 +1016,7 @@ func (s Screen) composer() string {
 		title, placeholder = "edit post", "Edit your post"
 	case s.mode == modePost:
 		author, _ := metaParts(s.replyTo)
-		title, placeholder = "reply to "+author, "Write a reply"
+		title, placeholder = "reply to "+author+" · "+FirstLine(s.replyTo), "Type your reply"
 	}
 
 	// the length shows past 999 characters, as on the web
@@ -778,12 +1026,16 @@ func (s Screen) composer() string {
 		count = fmt.Sprintf("%d / %d", n, charLimit)
 	}
 
+	if s.submitting {
+		count = "sending"
+	}
+
 	post := ":w"
 	if k := keys.Community.Post.Key(); k != "" {
 		post = k + " or :w"
 	}
 
-	placeholder += " · " + post + " to post"
+	placeholder += " " + post + " sends, " + keys.Common.Cancel.Key() + " twice closes"
 
 	s.content.field.Title, s.content.field.Note, s.content.field.Placeholder = title, count, placeholder
 	parts := []string{s.content.field.View()}
@@ -794,7 +1046,8 @@ func (s Screen) composer() string {
 			title += " · " + count
 		}
 
-		parts = []string{ui.MutedStyle.Render(title), s.preview(richText(rich))}
+		parts = []string{ui.Rule(s.textWidth()) + "\n" + ui.MutedStyle.Render(ansi.Truncate(title, s.textWidth(), "…")), s.preview(richText(rich))}
+		return "  " + strings.ReplaceAll(strings.Join(parts, "\n\n"), "\n", "\n  ")
 	}
 
 	switch {
@@ -809,10 +1062,6 @@ func (s Screen) composer() string {
 		}
 	case s.menu:
 		parts = append(parts, s.menuView())
-	case s.confirmDiscard:
-		parts = append(parts, ui.DangerStyle.Render("Discard this draft? Press "+keys.Community.Discard.Key()+" again to confirm."))
-	case s.confirmThread:
-		parts = append(parts, ui.DangerStyle.Render("This reply starts a new thread, which can make the conversation harder to follow. Press "+keys.Common.Confirm.Key()+" to send."))
 	}
 
 	if found := s.suggestions(); len(found) > 0 {
@@ -976,7 +1225,7 @@ func (s Screen) previewRows() int {
 // preview renders text as the post will look, from line previewOffset. It cuts a longer draft to previewRows lines and
 // adds a position indicator.
 func (s Screen) preview(text string) string {
-	body := s.body(text)
+	body := s.body(text, s.textWidth())
 	lines := strings.Split(body, "\n")
 	rows := s.previewRows()
 	if len(lines) <= rows {
@@ -993,51 +1242,93 @@ func (s Screen) View() string {
 		return ui.MutedStyle.Render("log in to see community")
 	}
 
-	if s.mode == modeList && len(s.posts) == 0 && s.fresh == 0 && s.content.status.Value() == "" && !s.composing {
+	if s.mode == modeList && len(s.posts) == 0 && s.fresh == 0 && !s.composing {
+		if s.content.status.Value() != "" {
+			return ""
+		}
+
 		return ui.Empty(s.width, s.height, "no posts yet", keys.Community.NewPost.Key(), "to write the first one")
 	}
 
+	left, _ := ui.Split(s.width)
+	reading := s.mode == modePost
+	s.content.feed.SetActive(!reading)
+	s.content.thread.SetActive(reading)
+	switch {
+	case left > 0:
+		return ui.Columns(s.feedView(left), s.threadView(), left, s.height)
+	case reading:
+		return s.threadView()
+	}
+
+	return s.feedView(s.width)
+}
+
+// feedView renders the feed under the notice of new posts and the filter.
+func (s Screen) feedView(width int) string {
 	var top []string
-	if header := s.header(); header != "" {
-		top = append(top, header)
+	if s.fresh > 0 {
+		top = append(top, "  "+s.freshNotice())
 	}
 
-	if s.mode == modePost && !s.picking && len(s.details.Upstream) > 0 {
-		top = append(top, s.parents())
+	if filter := s.content.filter.View(width); filter != "" {
+		top = append(top, filter)
 	}
 
+	if s.content.filter.Query() != "" && len(s.listed()) == 0 {
+		top = append(top, "  "+ui.MutedStyle.Render("no posts match"))
+	}
+
+	s.content.feed.SetWidth(width)
+	return s.under(top, s.content.feed)
+}
+
+// threadView renders the thread under its parents, or the links of the opened post while the user picks one. A new
+// post written on a wide screen takes the place of the preview.
+func (s Screen) threadView() string {
+	switch {
+	case s.composing && s.mode == modeList:
+		return s.composer()
+	case s.picking:
+		return s.under([]string{"  " + ui.MutedStyle.Render("links in this post")}, s.content.links)
+	case s.mode == modePost && len(s.details.Upstream) > 0:
+		return s.under([]string{s.parents()}, s.content.thread)
+	}
+
+	view := s.under(nil, s.content.thread)
 	if s.mode == modeList {
-		if s.fresh > 0 {
-			top = append(top, s.freshNotice())
-		}
-
-		if filter := s.content.filter.View(s.textWidth()); filter != "" {
-			top = append(top, filter)
-		}
-
-		if s.content.filter.Query() != "" && len(s.listed()) == 0 {
-			top = append(top, ui.MutedStyle.Render("no posts match"))
-		}
+		return ui.More(view, s.content.thread.Below())
 	}
 
-	if s.composing && s.mode == modeList {
-		top = append(top, s.composer())
+	return view
+}
+
+// under renders the parts of top and then list, with blank lines between them. The composer is docked at the bottom
+// when it belongs to the list. The list gets the rows that are left.
+func (s Screen) under(top []string, list *ui.List) string {
+	head := ""
+	if len(top) > 0 {
+		head = strings.Join(top, "\n\n") + "\n\n"
 	}
 
-	s.content.list.SetWidth(s.width)
-	s.content.list.SetAttachment(s.attachment())
-	if len(top) == 0 {
-		s.content.list.SetHeight(s.height)
-		s.content.list.SetTop(0)
-		return s.content.list.View()
+	// on a wide screen a new post is written in the other pane
+	dock := ""
+	if s.composing && list == s.list() && (s.mode == modePost || !s.wide()) {
+		dock = s.composer()
 	}
 
-	header := strings.Join(top, "\n\n")
-	if s.height > 0 {
-		s.content.list.SetHeight(max(s.height-lipgloss.Height(header)-1, 3))
+	above := strings.Count(head, "\n")
+	room := s.height - above
+	if dock != "" {
+		room -= lipgloss.Height(dock) + 1
 	}
-	// the list starts below the header and the blank line after it
-	s.content.list.SetTop(lipgloss.Height(header) + 1)
 
-	return lipgloss.JoinVertical(lipgloss.Left, header, "", s.content.list.View())
+	list.SetHeight(max(room, 1))
+	list.SetTop(above)
+	view := head + list.View()
+	if dock == "" {
+		return view
+	}
+
+	return ui.Clip(view, s.width, above+max(room, 1)) + "\n\n" + dock
 }

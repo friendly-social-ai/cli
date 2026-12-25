@@ -1,37 +1,40 @@
 package ui
 
 import (
-	"fmt"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 )
 
-// List represents collection of elements that you can select and interact with.
+// moveStep is how many lines a move scrolls inside an item taller than the list.
+const moveStep = 3
+
+// List represents collection of elements that you can select and interact with. Items show in full, and the list
+// scrolls by lines, so an item can be taller than the list.
 type List struct {
 	cursor int
 	items  []Component
 
-	// height limits rendered lines, and the list scrolls to keep the cursor visible. Zero means unlimited.
-	height int
-	offset int
+	// headings holds the line drawn above an item by its index. A heading can't be selected.
+	headings map[int]string
 
-	// inner is the first visible line of the selected item when it is clipped.
-	inner int
+	// height limits rendered lines. Zero means unlimited. scroll is the first visible line.
+	height int
+	scroll int
 
 	// gap is the number of blank lines between items.
 	gap int
 
-	// attachment is a view that View draws under the selected item without its highlight, like a reply box.
-	attachment string
-
 	// width is the width of the list. The background of the selected item spans it. Zero means no background, for lists
-	// like forms that mark the selection another way.
+	// of long text and for forms that mark the selection another way.
 	width int
 
+	// inactive mutes the selection, for a list beside the one that has the keys.
+	inactive bool
+
 	// top is the line of the screen where the list starts. rows holds the index of the item drawn on each line of the
-	// last View, or -1 for a gap line. ClickMsg uses both to find the clicked item.
+	// last View, or -1 for a gap or a heading. ClickMsg uses both to find the clicked item.
 	top  int
 	rows []int
 }
@@ -43,11 +46,15 @@ func NewList(items ...Component) *List {
 	}
 }
 
-// Set replaces items keeping cursor position where possible and selects the item under cursor.
+// Set replaces items keeping cursor position where possible and selects the item under cursor. The selected item stays
+// on the same line of the screen, even when items above it change their height.
 func (l *List) Set(items ...Component) {
+	start, _ := l.span(l.cursor)
+	below := start - l.scroll
 	l.items = items
 	l.cursor = max(min(l.cursor, len(items)-1), 0)
-	l.offset = min(l.offset, l.cursor)
+	start, _ = l.span(l.cursor)
+	l.scroll = l.clamp(start - below)
 	if len(items) > 0 {
 		l.items[l.cursor], _ = l.items[l.cursor].Update(SelectMsg{})
 	}
@@ -55,10 +62,9 @@ func (l *List) Set(items ...Component) {
 
 // Reset replaces items moving cursor to the first one.
 func (l *List) Reset(items ...Component) {
-	l.cursor = 0
-	l.offset = 0
-	l.inner = 0
+	l.cursor, l.scroll = 0, 0
 	l.Set(items...)
+	l.scroll = 0
 }
 
 // Cursor returns index of the selected item.
@@ -81,18 +87,20 @@ func (l *List) SelectFocused(i int) tea.Cmd {
 	return cmd
 }
 
-// Position returns the selected item and the first visible item, to restore them later with SetPosition.
-func (l *List) Position() (cursor, offset int) {
-	return l.cursor, l.offset
+// Position returns the selected item and the first visible line, to restore them later with SetPosition.
+func (l *List) Position() (cursor, scroll int) {
+	return l.cursor, l.scroll
 }
 
-// SetPosition selects item cursor and scrolls to show item offset first, both clamped to the items.
-func (l *List) SetPosition(cursor, offset int) {
-	l.move(max(min(cursor, len(l.items)-1), 0))
-	l.offset = max(min(offset, l.cursor), 0)
+// SetPosition selects item cursor and scrolls to line scroll, or as close as keeps the item on screen.
+func (l *List) SetPosition(cursor, scroll int) {
+	l.choose(max(min(cursor, len(l.items)-1), 0))
+	l.scroll = l.clamp(scroll)
+	l.reveal()
 }
 
-func (l *List) move(i int) tea.Cmd {
+// choose selects item i without scrolling to it.
+func (l *List) choose(i int) tea.Cmd {
 	if i < 0 || i >= len(l.items) || i == l.cursor {
 		return nil
 	}
@@ -101,168 +109,145 @@ func (l *List) move(i int) tea.Cmd {
 	l.items[l.cursor], cmds[0] = l.items[l.cursor].Update(UnselectMsg{})
 	l.cursor = i
 	l.items[l.cursor], cmds[1] = l.items[l.cursor].Update(SelectMsg{})
-	l.inner = 0
 
 	return tea.Batch(cmds...)
 }
 
-// clip returns the clipping height for items, half of the visible list. Zero means no clipping. Items clip shorter
-// when the attachment would otherwise run off the bottom of the list.
-func (l *List) clip() int {
+// move selects item i and scrolls to it.
+func (l *List) move(i int) tea.Cmd {
+	cmd := l.choose(i)
+	l.reveal()
+	return cmd
+}
+
+// reveal scrolls just enough to show the whole selected item. An item taller than the list fills it.
+func (l *List) reveal() {
 	if l.height <= 0 {
-		return 0
+		return
 	}
 
-	c := max(l.height/2, 5)
-	if l.attachment != "" {
-		// leave one line for the position indicator
-		c = max(min(c, l.height-lipgloss.Height(l.attachment)-1), 1)
-	}
-
-	return c
+	start, end := l.span(l.cursor)
+	first, last := min(start, end-l.height), max(start, end-l.height)
+	l.scroll = l.clamp(max(min(l.scroll, last), first))
 }
 
-// attached returns the number of lines the attachment adds under item i.
-func (l *List) attached(i int) int {
-	if i != l.cursor || l.attachment == "" {
-		return 0
-	}
-
-	return lipgloss.Height(l.attachment)
+// clamp returns the scroll closest to scroll that leaves no empty lines below the items.
+func (l *List) clamp(scroll int) int {
+	return max(min(scroll, l.total()-l.height), 0)
 }
 
-// Scrollable reports whether the selected item is clipped, so ScrollMsg can scroll it.
-func (l *List) Scrollable() bool {
-	return len(l.items) > 0 && l.clip() > 0 && lipgloss.Height(l.items[l.cursor].View()) > l.clip()
-}
+// span returns the lines item i takes with its heading, from start up to end. The gap after it doesn't count.
+func (l *List) span(i int) (start, end int) {
+	for j := 0; j <= i && j < len(l.items); j++ {
+		if j > 0 {
+			start = end + l.gap
+		}
 
-// itemView renders item i. A taller item is cut to clip lines and gets a position indicator.
-func (l *List) itemView(i int) string {
-	view := l.items[i].View()
-	c := l.clip()
-	all := strings.Split(view, "\n")
-	if c == 0 || len(all) <= c {
-		return view
+		end = start + lipgloss.Height(l.items[j].View())
+		if l.headings[j] != "" {
+			end++
+		}
 	}
 
-	start := 0
-	if i == l.cursor {
-		start = min(l.inner, len(all)-c)
-	}
-
-	indicator := MutedStyle.Render(fmt.Sprintf("lines %d-%d of %d", start+1, start+c, len(all)))
-	return strings.Join(all[start:start+c], "\n") + "\n" + indicator
+	return start, end
 }
 
-// wheel scrolls lines of the selected item while it is clipped, then the list by one item. The cursor follows only
-// to stay on screen.
+// total returns the number of lines all items take.
+func (l *List) total() int {
+	_, end := l.span(len(l.items) - 1)
+	return end
+}
+
+// at returns the item drawn on line, or the closest one before it.
+func (l *List) at(line int) int {
+	found := 0
+	for i := range l.items {
+		if start, _ := l.span(i); start > line {
+			break
+		}
+
+		found = i
+	}
+
+	return found
+}
+
+// step scrolls inside the selected item while it is taller than the list and has lines left in direction. It reports
+// whether it scrolled.
+func (l *List) step(direction Direction) bool {
+	start, end := l.span(l.cursor)
+	if l.height <= 0 || end-start <= l.height {
+		return false
+	}
+
+	before := l.scroll
+	if direction == DirectionDown {
+		l.scroll = max(l.scroll, min(l.scroll+moveStep, end-l.height))
+	} else {
+		l.scroll = min(l.scroll, max(l.scroll-moveStep, start))
+	}
+
+	return l.scroll != before
+}
+
+// wheel scrolls the list by one line. The cursor moves only when it would leave the screen.
 func (l *List) wheel(direction Direction) tea.Cmd {
 	if l.height <= 0 {
 		return nil
 	}
 
-	if l.scrollItem(direction, 1) {
-		return nil
-	}
-
 	if direction == DirectionDown {
-		if l.AtEnd() {
-			return nil
-		}
-
-		l.offset++
-		return l.move(max(l.cursor, l.offset))
+		l.scroll = l.clamp(l.scroll + 1)
+	} else {
+		l.scroll = l.clamp(l.scroll - 1)
 	}
 
-	if l.offset == 0 {
-		return nil
+	start, end := l.span(l.cursor)
+	switch {
+	case end <= l.scroll:
+		return l.choose(min(l.cursor+1, len(l.items)-1))
+	case start >= l.scroll+l.height:
+		return l.choose(l.at(l.scroll + l.height - 1))
 	}
 
-	// the cursor item has to fit below the new offset, as View requires
-	l.offset--
-	cursor := l.cursor
-	for cursor > l.offset && l.span(l.offset, cursor+1) > l.height {
-		cursor--
-	}
-
-	return l.move(cursor)
+	return nil
 }
 
-// page scrolls the selected item by half of the clipping height while it is clipped. Once the item shows its end, page
-// moves the list and the cursor together by the items that fill half of the list height, like CTRL-D in vim.
+// page scrolls by half of the list height and moves the cursor by as many lines, like CTRL-D in vim.
 func (l *List) page(direction Direction) tea.Cmd {
 	if l.height <= 0 {
 		return nil
 	}
 
-	if l.scrollItem(direction, max(l.clip()/2, 1)) {
-		return nil
-	}
-
-	// count items from the cursor until they fill half of the height
-	d := 1
+	half := max(l.height/2, 1)
 	if direction == DirectionUp {
-		d = -1
+		half = -half
 	}
 
-	n, lines := 0, 0
-	for i := l.cursor + d; i >= 0 && i < len(l.items) && lines < l.height/2; i += d {
-		lines += l.span(i, i+1)
-		n++
-	}
-
-	if direction == DirectionUp {
-		l.offset = max(l.offset-n, 0)
-		return l.move(l.cursor - n)
-	}
-
-	for range n {
-		if l.AtEnd() {
-			break
-		}
-
-		l.offset++
-	}
-
-	return l.move(l.cursor + n)
+	start, _ := l.span(l.cursor)
+	line := max(start, l.scroll) + half
+	l.scroll = l.clamp(l.scroll + half)
+	return l.choose(l.at(max(min(line, l.total()-1), 0)))
 }
 
-// scrollItem scrolls the selected item by step lines while it is clipped and has lines left in direction. It reports
-// whether it scrolled.
-func (l *List) scrollItem(direction Direction, step int) bool {
-	if !l.Scrollable() {
-		return false
+// Below returns the number of lines under the visible ones.
+func (l *List) Below() int {
+	if len(l.items) == 0 || l.height <= 0 {
+		return 0
 	}
 
-	last := lipgloss.Height(l.items[l.cursor].View()) - l.clip()
-	switch {
-	case direction == DirectionDown && l.inner < last:
-		l.inner = min(l.inner+step, last)
-	case direction == DirectionUp && l.inner > 0:
-		l.inner = max(l.inner-step, 0)
-	default:
-		return false
-	}
-
-	return true
+	return max(l.total()-l.scroll-l.height, 0)
 }
 
-// span returns the number of lines that items from first up to end take in View, with the gaps after them.
-func (l *List) span(first, end int) int {
-	total := 0
-	for i := first; i < end; i++ {
-		total += lipgloss.Height(l.itemView(i)) + l.attached(i)
-		if i < len(l.items)-1 {
-			total += l.gap
-		}
-	}
-
-	return total
+// Line returns the line of the screen where item i starts.
+func (l *List) Line(i int) int {
+	start, _ := l.span(i)
+	return l.top + start - l.scroll
 }
 
 // AtEnd reports whether the last item is on screen, so the list can't scroll further down.
 func (l *List) AtEnd() bool {
-	return l.height <= 0 || l.span(l.offset, len(l.items)) <= l.height
+	return l.height <= 0 || l.scroll+l.height >= l.total()
 }
 
 // Len returns number of items.
@@ -275,9 +260,9 @@ func (l *List) SetGap(gap int) {
 	l.gap = gap
 }
 
-// SetAttachment sets the view drawn under the selected item, "" for none.
-func (l *List) SetAttachment(view string) {
-	l.attachment = view
+// SetHeadings sets the lines drawn above items by item index.
+func (l *List) SetHeadings(headings map[int]string) {
+	l.headings = headings
 }
 
 // SetWidth sets the width that the background of the selected item spans.
@@ -285,9 +270,17 @@ func (l *List) SetWidth(width int) {
 	l.width = width
 }
 
-// SetHeight limits List to provided number of lines.
+// SetHeight limits List to provided number of lines. A new height keeps the selected item on screen.
 func (l *List) SetHeight(height int) {
-	l.height = height
+	if height != l.height {
+		l.height = height
+		l.reveal()
+	}
+}
+
+// SetActive sets whether the list has the keys. The selection of an inactive list shows muted.
+func (l *List) SetActive(active bool) {
+	l.inactive = !active
 }
 
 // SetTop sets the line of the screen where List starts, so that ClickMsg finds the item under the click.
@@ -302,20 +295,23 @@ func (l *List) Update(msg tea.Msg) (Component, tea.Cmd) {
 
 	switch msg := msg.(type) {
 	case MoveMsg:
-		switch msg.Direction {
-		case DirectionDown:
-			return l, l.move(l.cursor + 1)
-		case DirectionUp:
+		if l.step(msg.Direction) {
+			return l, nil
+		}
+
+		if msg.Direction == DirectionUp {
 			return l, l.move(l.cursor - 1)
 		}
 
-		return l, nil
+		return l, l.move(l.cursor + 1)
 	case JumpMsg:
 		if msg.Direction == DirectionUp {
-			return l, l.move(0)
+			l.scroll = 0
+			return l, l.choose(0)
 		}
 
-		return l, l.move(len(l.items) - 1)
+		l.scroll = l.clamp(l.total())
+		return l, l.choose(len(l.items) - 1)
 	case ScrollMsg:
 		return l, l.page(msg.Direction)
 	case ClickMsg:
@@ -344,83 +340,47 @@ func (l *List) View() string {
 		return ""
 	}
 
-	views := make([]string, len(l.items))
+	var lines []string
+	add := func(item int, line string) {
+		lines = append(lines, line)
+		l.rows = append(l.rows, item)
+	}
+
 	for i := range l.items {
-		prefix := "  "
-		if l.cursor == i {
-			prefix = listMarker
-		}
-
-		lines := strings.Split(l.itemView(i), "\n")
-		for j := range lines {
-			if l.cursor == i && l.width > 0 {
-				lines[j] = highlight(lines[j], l.width-lipgloss.Width(listMarker))
-			}
-
-			lines[j] = prefix + lines[j]
-		}
-
-		if l.attached(i) > 0 {
-			for line := range strings.SplitSeq(l.attachment, "\n") {
-				lines = append(lines, "  "+line)
+		if i > 0 {
+			for range l.gap {
+				add(-1, "")
 			}
 		}
 
-		views[i] = strings.Join(lines, "\n")
-		if i < len(l.items)-1 {
-			views[i] += strings.Repeat("\n", l.gap)
+		if heading := l.headings[i]; heading != "" {
+			add(-1, "  "+heading)
+		}
+
+		for line := range strings.SplitSeq(l.items[i].View(), "\n") {
+			add(i, l.line(line, i == l.cursor))
 		}
 	}
 
-	if l.height <= 0 {
-		l.record(views, 0)
-		return lipgloss.JoinVertical(lipgloss.Left, views...)
+	if l.height > 0 {
+		l.scroll = l.clamp(l.scroll)
+		end := min(l.scroll+l.height, len(lines))
+		lines, l.rows = lines[l.scroll:end], l.rows[l.scroll:end]
 	}
 
-	// scroll so that the whole cursor item fits, then fill the rest of height below it
-	l.offset = min(l.offset, l.cursor)
-	for l.offset < l.cursor && lines(views[l.offset:l.cursor+1]) > l.height {
-		l.offset++
-	}
-
-	var result []string
-	for _, view := range views[l.offset:] {
-		result = append(result, strings.Split(view, "\n")...)
-		if len(result) >= l.height {
-			break
-		}
-	}
-
-	l.record(views, l.offset)
-	l.rows = l.rows[:min(len(l.rows), l.height)]
-	return strings.Join(result[:min(len(result), l.height)], "\n")
+	return strings.Join(lines, "\n")
 }
 
-// record appends the item index of each line of views to rows, starting at item first. Lines of the attachment and
-// gaps get -1.
-func (l *List) record(views []string, first int) {
-	for i := first; i < len(views); i++ {
-		n := lipgloss.Height(views[i])
-		gap := 0
-		if i < len(views)-1 {
-			gap = l.gap
-		}
-
-		for range n - gap - l.attached(i) {
-			l.rows = append(l.rows, i)
-		}
-
-		for range l.attached(i) + gap {
-			l.rows = append(l.rows, -1)
-		}
-	}
-}
-
-func lines(views []string) int {
-	total := 0
-	for _, view := range views {
-		total += lipgloss.Height(view)
+// line renders one line of an item with the marker and the background of the selected one.
+func (l *List) line(line string, selected bool) string {
+	switch {
+	case !selected:
+		return "  " + line
+	case l.inactive:
+		return inactiveMarker + line
+	case l.width > 0:
+		return listMarker + Highlight(line, l.width-lipgloss.Width(listMarker))
 	}
 
-	return total
+	return listMarker + line
 }

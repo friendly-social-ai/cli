@@ -35,6 +35,7 @@ make run
 ## Nice supports
 
 - The footer shows only the most used keys, and `?` lists all of them.
+- From 140 columns, a list and what it selects show side by side. A preview doesn't mark a post as read.
 - Images and avatars render in Ghostty and Kitty, also inside tmux with `allow-passthrough` on. Other terminals show images as colored blocks and avatars as initials.
 - The composer has Vim keys, from [fude](https://github.com/y3owk1n/fude). It opens in insert mode, and `esc` in normal mode closes it. `:w` posts the draft, `:q` closes and keeps it, and `:q!` throws it away.
 - Pasting an image reads the clipboard with `osascript` on macOS, and `wl-paste` or `xclip` on Linux.

@@ -27,6 +27,21 @@ func TestFirstLineShowsLeadingDisplayMath(t *testing.T) {
 	}
 }
 
+func TestFirstLineDropsEmphasis(t *testing.T) {
+	tests := map[string]string{
+		"read *The Dispossessed* now": "read The Dispossessed now",
+		"_so_ good":                   "so good",
+		"2 * 3 * 4":                   "2 * 3 * 4",
+		"a*b*c and snake_case_name":   "a*b*c and snake_case_name",
+	}
+
+	for text, want := range tests {
+		if got := FirstLine(sdk.CommunityPost{Rich: &sdk.RichDetails{Markdown: text}}); got != want {
+			t.Errorf("FirstLine(%q) = %q, want %q", text, got, want)
+		}
+	}
+}
+
 func TestFirstLineShowsMentions(t *testing.T) {
 	nickname, err := sdk.NewNickname("bob")
 	if err != nil {

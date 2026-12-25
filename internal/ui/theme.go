@@ -33,6 +33,8 @@ var (
 
 	// listMarker marks every line of the selected item. Unselected items get an indent of the same width.
 	listMarker string
+	// inactiveMarker marks the selected item of a list that doesn't have the keys
+	inactiveMarker string
 	// selection is the escape sequence of the background behind the selected item
 	selection string
 )
@@ -95,14 +97,15 @@ func apply(dark bool, c colors) {
 	inputStyle = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(ColorBorder).Padding(0, 1)
 	inputFocusedStyle = inputStyle.BorderForeground(ColorPrimary)
 	listMarker = lipgloss.NewStyle().Foreground(ColorPrimary).Render("▎ ")
+	inactiveMarker = lipgloss.NewStyle().Foreground(ColorBorder).Render("▎ ")
 	chipStyle = lipgloss.NewStyle().Background(lipgloss.Color(c.selection)).Padding(0, 1)
 	selection = ansi.Style{}.BackgroundColor(lipgloss.Color(c.selection)).String()
 }
 
-// highlight puts the selection background behind line, padded to width. A reset inside the line would end the
+// Highlight puts the selection background behind line, padded to width. A reset inside the line would end the
 // background early, so the background starts again after each one. Lipgloss writes the short reset, and chroma writes
 // the long one in code blocks.
-func highlight(line string, width int) string {
+func Highlight(line string, width int) string {
 	line += strings.Repeat(" ", max(width-lipgloss.Width(line), 0))
 	resets := strings.NewReplacer(ansi.ResetStyle, ansi.ResetStyle+selection, "\x1b[0m", "\x1b[0m"+selection)
 	return selection + resets.Replace(line) + ansi.ResetStyle
@@ -160,6 +163,11 @@ func Chips(labels []string, width int) string {
 	}
 
 	return strings.Join(append(lines, line), "\n")
+}
+
+// Rule renders a horizontal line width cells wide.
+func Rule(width int) string {
+	return lipgloss.NewStyle().Foreground(ColorBorder).Render(strings.Repeat("─", max(width, 0)))
 }
 
 // Box frames body in a rounded border of color c, with title set into the top border.
