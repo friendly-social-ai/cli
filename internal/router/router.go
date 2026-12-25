@@ -301,6 +301,12 @@ func (r Router) Question() string {
 	return holder.Question()
 }
 
+// Choice reports whether the question of the current screen is a menu to choose from, not a confirmation.
+func (r Router) Choice() bool {
+	holder, ok := r.screens[r.current].(interface{ Choice() bool })
+	return ok && holder.Choice()
+}
+
 // Harmless reports whether the question of the current screen is safe to confirm, so its box isn't in the danger color.
 // Only screens with a Harmless method have such questions.
 func (r Router) Harmless() bool {

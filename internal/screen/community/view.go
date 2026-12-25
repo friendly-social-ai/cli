@@ -327,11 +327,18 @@ func (s Screen) postActions(post sdk.CommunityPost) []ui.Action {
 
 const newThreadQuestion = "This reply starts a new thread, which can make the conversation harder to follow. Send it?"
 
+// Choice reports whether Question is a menu to choose from, not a confirmation.
+func (s Screen) Choice() bool {
+	return s.composing && s.menu
+}
+
 // Question returns what the screen asks to confirm, or "".
 func (s Screen) Question() string {
 	switch {
 	case s.confirmDelete:
 		return "Delete this post?"
+	case s.composing && s.menu:
+		return "Draft"
 	case s.composing && s.confirmDiscard:
 		return "Discard this draft?"
 	case s.composing && s.confirmThread:
@@ -400,27 +407,6 @@ func (s Screen) menuActions() []ui.Action {
 	}
 
 	return append(actions, ui.Action{Key: keys.Bind("back", keys.Common.Cancel, keys.Community.Menu), Msg: closeMenuMsg{}})
-}
-
-// menuView renders the composer menu as a box of its keys.
-func (s Screen) menuView() string {
-	actions := s.menuActions()
-	width := 0
-	for _, action := range actions {
-		width = max(width, lipgloss.Width(action.Key.Help().Key))
-	}
-
-	var lines []string
-	for _, action := range actions {
-		k := action.Key.Help().Key
-		lines = append(lines, ui.AccentStyle.Render(k)+strings.Repeat(" ", width-lipgloss.Width(k)+2)+action.Key.Help().Desc)
-	}
-
-	return lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(ui.ColorPrimary).
-		Padding(0, 1).
-		Render(strings.Join(lines, "\n"))
 }
 
 // Typing reports whether the composer or the filter takes typed text. The menu, the preview and the discard
@@ -1048,10 +1034,6 @@ func (s Screen) composer() string {
 
 		parts = []string{ui.Rule(s.textWidth()) + "\n" + ui.MutedStyle.Render(ansi.Truncate(title, s.textWidth(), "…")), s.preview(richText(rich))}
 		return "  " + strings.ReplaceAll(strings.Join(parts, "\n\n"), "\n", "\n  ")
-	}
-
-	if s.menu {
-		parts = append(parts, s.menuView())
 	}
 
 	return strings.Join(parts, "\n")

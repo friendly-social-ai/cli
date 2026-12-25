@@ -36,6 +36,8 @@ type Wrapper struct {
 	// pending holds the keys of a sequence so far, joined by spaces, while it waits for the next key. A key that doesn't
 	// continue it, or mouse input, cancels it.
 	pending string
+	// choice is the index of the selected entry while the screen offers a menu
+	choice int
 
 	width  int
 	height int
@@ -56,6 +58,10 @@ func (w Wrapper) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	defer logging.Recover()
 	w.trace(msg)
 	w, cmd := w.update(msg)
+	if !w.choosing() {
+		w.choice = 0
+	}
+
 	return w.follow(cmd)
 }
 
@@ -165,6 +171,10 @@ func (w Wrapper) update(msg tea.Msg) (Wrapper, tea.Cmd) {
 
 		// a click away from a question cancels it, like any key the question doesn't name
 		if w.model.Question() != "" {
+			if w.choosing() {
+				return w.act(w.menuKeyAt(msg.X, msg.Y))
+			}
+
 			return w.act("")
 		}
 
@@ -224,6 +234,15 @@ func (w Wrapper) update(msg tea.Msg) (Wrapper, tea.Cmd) {
 
 		// a question takes every key, so none of them quits or moves behind it
 		if w.model.Question() != "" {
+			if w.choosing() {
+				pressed, moved := w.choose(k)
+				if moved {
+					return w, nil
+				}
+
+				k = pressed
+			}
+
 			return w.act(k)
 		}
 
@@ -564,6 +583,10 @@ func (w Wrapper) content() string {
 	content = ui.Clip(ui.SplitConjuncts(content), w.width, height)
 	if w.model.Question() != "" {
 		box := w.questionView()
+		if w.choosing() {
+			box = w.menuView()
+		}
+
 		content = w.float(content, box, w.questionTop(box))
 	}
 
@@ -597,11 +620,6 @@ func (w Wrapper) questionView() string {
 	}
 
 	return ui.Box("", strings.Join(lines, "\n"), color)
-}
-
-// questionTop returns the screen line where box asks its question.
-func (w Wrapper) questionTop(box string) int {
-	return max((w.height-lipgloss.Height(w.footer())-lipgloss.Height(box))/3, 0)
 }
 
 // tooSmall reports whether the terminal is smaller than the layout fits.
