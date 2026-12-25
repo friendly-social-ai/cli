@@ -21,6 +21,7 @@ import (
 	"git.getfriend.ly/ai/cli/internal/router"
 	"git.getfriend.ly/ai/cli/internal/screen"
 	"git.getfriend.ly/ai/cli/internal/screen/auth"
+	"git.getfriend.ly/ai/cli/internal/store"
 	"git.getfriend.ly/ai/cli/internal/ui"
 	sdk "git.getfriend.ly/ai/golang-sdk"
 )
@@ -1458,13 +1459,13 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case auth.LogoutMsg:
 		var sending tea.Cmd
 		if s.user != nil {
-			logged(remove(feedFile(s.user)))
+			logged(store.Remove(feedFile(s.user)))
 			logged(os.RemoveAll(openedDir()))
 			// drafts wait for the user to log in again after the session expired
 			if msg.Expired {
 				s.saveComposer()
 			} else {
-				logged(remove(draftFile(s.user, "*")))
+				logged(store.Remove(draftFile(s.user, "*")))
 				sending = s.flush()
 			}
 		}

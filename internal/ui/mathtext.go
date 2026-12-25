@@ -7,10 +7,9 @@ import (
 	"image/jpeg"
 	"image/png"
 	"math"
-	"os"
-	"path/filepath"
 	"slices"
 
+	"git.getfriend.ly/ai/cli/internal/store"
 	"github.com/go-text/typesetting/di"
 	"github.com/go-text/typesetting/font"
 	ot "github.com/go-text/typesetting/font/opentype"
@@ -62,10 +61,7 @@ func (t *textFonts) shape(key textKey) (*shapedText, error) {
 	if t.fonts == nil {
 		fonts := fontscan.NewFontMap(silentLogger{})
 		// an empty cache folder lets fontscan pick one
-		cache, err := os.UserCacheDir()
-		if err == nil {
-			cache = filepath.Join(cache, "friendly", "fonts")
-		}
+		cache, _ := store.Path("fonts")
 		if err := fonts.UseSystemFonts(cache); err != nil {
 			return nil, fmt.Errorf("failed to load system fonts: %w", err)
 		}

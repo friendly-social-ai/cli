@@ -1,19 +1,15 @@
 package community
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"git.getfriend.ly/ai/cli/internal/router"
 	"git.getfriend.ly/ai/cli/internal/screen"
+	"git.getfriend.ly/ai/cli/internal/store"
 	sdk "git.getfriend.ly/ai/golang-sdk"
 )
 
@@ -30,102 +26,12 @@ type savedDraft struct {
 	Private bool                `json:"private"`
 }
 
-// savedPath returns the path of file name in the folder that also holds the login. The names carry the user id, so
-// accounts don't mix.
-func savedPath(name string) (string, error) {
-	dir, err := os.UserCacheDir()
-	if err != nil {
-		return "", fmt.Errorf("community: failed to get user cache dir: %w", err)
-	}
-
-	return filepath.Join(dir, "friendly", name), nil
-}
-
 func feedFile(user *sdk.Authorization) string {
 	return fmt.Sprintf("feed-%d.json", user.Id.Value())
 }
 
 func draftFile(user *sdk.Authorization, post string) string {
 	return fmt.Sprintf("draft-%d-%s.json", user.Id.Value(), post)
-}
-
-// save writes data to file name, readable only by the user. It replaces the file in one step, so a crash can't leave
-// half of it.
-func save(name string, data any) error {
-	path, err := savedPath(name)
-	if err != nil {
-		return err
-	}
-
-	content, err := json.Marshal(data)
-	if err != nil {
-		return fmt.Errorf("community: failed to marshal %s: %w", name, err)
-	}
-
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("community: failed to create save folder: %w", err)
-	}
-
-	f, err := os.CreateTemp(filepath.Dir(path), "tmp-*")
-	if err != nil {
-		return fmt.Errorf("community: failed to save %s: %w", name, err)
-	}
-
-	_, err = f.Write(content)
-	if err = errors.Join(err, f.Close()); err == nil {
-		err = os.Rename(f.Name(), path)
-	}
-
-	if err != nil {
-		return fmt.Errorf("community: failed to save %s: %w", name, errors.Join(err, os.Remove(f.Name())))
-	}
-
-	return nil
-}
-
-// load reads file name into data. A missing file leaves data as it is.
-func load(name string, data any) error {
-	path, err := savedPath(name)
-	if err != nil {
-		return err
-	}
-
-	content, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-
-	if err == nil {
-		err = json.Unmarshal(content, data)
-	}
-
-	if err != nil {
-		return fmt.Errorf("community: failed to load %s: %w", name, err)
-	}
-
-	return nil
-}
-
-// remove deletes the saved files that match pattern.
-func remove(pattern string) error {
-	paths, err := matching(pattern)
-	for _, path := range paths {
-		if e := os.Remove(path); !errors.Is(e, fs.ErrNotExist) {
-			err = errors.Join(err, e)
-		}
-	}
-
-	return err
-}
-
-// matching returns the paths of the saved files that match pattern.
-func matching(pattern string) ([]string, error) {
-	path, err := savedPath(pattern)
-	if err != nil {
-		return nil, err
-	}
-
-	return filepath.Glob(path)
 }
 
 // logged logs a failure to save or load. The app works on without the saved data.
@@ -137,11 +43,11 @@ func logged(err error) {
 
 // loadSaved brings back the drafts and the first page of the feed from the last run.
 func (s *Screen) loadSaved() {
-	paths, err := matching(draftFile(s.user, "*"))
+	names, err := store.Match(draftFile(s.user, "*"))
 	logged(err)
-	for _, path := range paths {
+	for _, name := range names {
 		var saved savedDraft
-		if err := load(filepath.Base(path), &saved); err != nil {
+		if err := store.Load(name, &saved); err != nil {
 			logged(err)
 			continue
 		}
@@ -151,7 +57,7 @@ func (s *Screen) loadSaved() {
 	}
 
 	var page sdk.Cursor[sdk.CommunityPost]
-	logged(load(feedFile(s.user), &page))
+	logged(store.Load(feedFile(s.user), &page))
 	s.posts, s.next = page.Data, page.NextId
 	s.content.feed.Reset(s.feedItems()...)
 }
@@ -159,7 +65,7 @@ func (s *Screen) loadSaved() {
 // saveFeed keeps the first page of the feed for the next start.
 func (s Screen) saveFeed(page *sdk.Cursor[sdk.CommunityPost]) {
 	if s.user != nil {
-		logged(save(feedFile(s.user), page))
+		logged(store.Save(feedFile(s.user), page))
 	}
 }
 
@@ -183,11 +89,11 @@ func (s Screen) saveDraft(post sdk.CommunityPostId) {
 
 	name := draftFile(s.user, fmt.Sprint(post.Value()))
 	if strings.TrimSpace(saved.Rich.Markdown) == "" {
-		logged(remove(name))
+		logged(store.Remove(name))
 		return
 	}
 
-	logged(save(name, saved))
+	logged(store.Save(name, saved))
 }
 
 // saveComposer saves the draft in the composer. While it is closed there is none, and saving could delete a draft that
