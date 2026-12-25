@@ -1,20 +1,13 @@
 package community
 
 import (
-	"fmt"
 	"log/slog"
 	"os"
-	"regexp"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
-	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"git.getfriend.ly/ai/cli/internal/browser"
-	"git.getfriend.ly/ai/cli/internal/imagefile"
 	"git.getfriend.ly/ai/cli/internal/person"
 	"git.getfriend.ly/ai/cli/internal/router"
 	"git.getfriend.ly/ai/cli/internal/screen"
@@ -40,48 +33,25 @@ type OpenMsg struct {
 
 // Messages produced by key actions of the screen.
 type (
-	attachMsg       struct{}
 	pickMsg         struct{}
 	cancelPickMsg   struct{}
 	openLinkMsg     struct{ url string }
 	openImageMsg    struct{ url string }
-	attachDoneMsg   struct{}
-	cancelAttachMsg struct{}
-	completePathMsg struct{}
-	pasteImageMsg   struct{}
 	cancelDeleteMsg struct{}
-	submitMsg       struct{}
-	cancelThreadMsg struct{}
 	refreshMsg      struct{}
 	moreMsg         struct{}
 	backMsg         struct{}
 	rootMsg         struct{}
-	editMsg         struct{}
 	deleteMsg       struct{}
 	shareMsg        struct{}
-	composeMsg      struct{}
 	reactMsg        struct{}
 	cancelReactMsg  struct{}
 	// reactWithMsg replies to the post picked by reactMsg with emoji
-	reactWithMsg struct{ emoji string }
-	// newPostMsg opens the composer for a new post from any state
-	newPostMsg         struct{}
-	closeMsg           struct{}
-	previewMsg         struct{}
-	menuMsg            struct{}
-	closeMenuMsg       struct{}
-	discardMsg         struct{}
-	cancelDiscardMsg   struct{}
-	filterMsg          struct{}
-	filterDoneMsg      struct{}
-	clearFilterMsg     struct{}
-	authorMsg          struct{ owner sdk.UserDetails }
-	completeMsg        struct{}
-	mentionMsg         struct{}
-	privateMsg         struct{}
-	hideSuggestionsMsg struct{}
-	// chooseMsg moves the chosen shortcode suggestion by step
-	chooseMsg struct{ step int }
+	reactWithMsg   struct{ emoji string }
+	filterMsg      struct{}
+	filterDoneMsg  struct{}
+	clearFilterMsg struct{}
+	authorMsg      struct{ owner sdk.UserDetails }
 	// replyJumpMsg selects the first post of the next or previous reply in direction
 	replyJumpMsg struct{ direction ui.Direction }
 	// copyMsg puts text in the clipboard. what names the copied thing in the notice.
@@ -111,11 +81,6 @@ type (
 		post sdk.CommunityPostId
 		page *sdk.Cursor[sdk.CommunityPostReply]
 	}
-	// doneMsg reports a saved edit of post edited. On err the composer stays to try again.
-	doneMsg struct {
-		edited *sdk.CommunityPostId
-		err    error
-	}
 	// openedMsg reports that an image was opened in the image viewer.
 	openedMsg struct{}
 	// deletedMsg reports that deleting post id finished, or failed with err.
@@ -128,19 +93,7 @@ type (
 		shared bool
 		err    error
 	}
-	// attachedMsg reports the upload of image n of the draft. prompt marks an upload started from the path prompt.
-	attachedMsg struct {
-		n      int
-		url    string
-		err    error
-		prompt bool
-	}
 	failedMsg struct{ err error }
-	// friendsMsg carries the friends of user
-	friendsMsg struct {
-		user    *sdk.Authorization
-		friends []sdk.UserDetails
-	}
 )
 
 // postView is an opened post with its replies and list position, kept while the user opens one of its replies or
@@ -179,62 +132,22 @@ type Screen struct {
 	peeks   map[sdk.CommunityPostId]*sdk.CommunityPostDetails
 	peeking map[sdk.CommunityPostId]bool
 
-	// composing shows the text field above the list. editing is the post it edits, nil for a new post or reply.
-	// replyTo is the post a reply goes to in post mode.
-	composing bool
-	editing   *sdk.CommunityPostId
-	replyTo   sdk.CommunityPost
-	// previewing shows the draft rendered as markdown in place of the text field, from line previewOffset
-	previewing    bool
-	previewOffset int
-	// menu shows the composer actions with single keys in place of typing
-	menu bool
-	// confirmDiscard asks to press the key again before the draft is gone
-	confirmDiscard bool
-	// confirmThread asks to send again before a reply starts a new thread
-	confirmThread bool
 	// reactTo is the post that gets a quick reply while the user picks one. reaction is the picked emoji while it waits
 	// for a confirmation.
 	reactTo  *sdk.CommunityPost
 	reaction string
-	// original is the text of the edited post before any change
-	original string
-	// drafts keeps unsent drafts by the post they reply to. A new post has the zero id. drafting is the id of the
-	// draft in the composer.
-	drafts   map[sdk.CommunityPostId]sdk.RichDetails
-	drafting sdk.CommunityPostId
+
+	composer composer
+	// drafts keeps unsent drafts by the post they reply to. A new post has the zero id.
+	drafts map[sdk.CommunityPostId]sdk.RichDetails
 	// saving is true while typed text waits to be saved
 	saving bool
 	// loaded tells that the details of the opened post arrived
 	loaded bool
-	// suggestion is the chosen shortcode, mention or path completion. hidden is the query, with its : or @, that esc hid
-	// suggestions for.
-	suggestion int
-	hidden     string
-	// images holds markdown of draft images by the number of their [image N] token, "" while uploading. nextImage
-	// numbers the next one, and uploads counts uploads in flight.
-	images    map[int]string
-	nextImage int
-	uploads   int
-	// transfers counts the bytes of the running uploads, and of the ones that finished while others still run
-	transfers []*transfer
-	// mentions holds the friends of the draft mention tokens by token. friends are the ones the composer suggests.
-	mentions map[string]sdk.UserDetails
-	friends  []sdk.UserDetails
-	// private makes a new post visible only to its owner and the users it mentions. It stays with the draft, and counts
-	// only while the draft mentions someone.
-	private bool
 	// outbox holds the posts and replies that aren't on the server yet, oldest first. queued counts them to number the
 	// next one.
 	outbox []outgoing
 	queued int64
-	// submitting is true while an edit saves. The composer takes no keys while it saves or an upload runs.
-	submitting bool
-	// files are completions of the path typed into the attach prompt, and fileInfo describes the file it points to.
-	// The prompt starts in attachDir, the directory of the last attached file.
-	files     []string
-	fileInfo  string
-	attachDir string
 
 	confirmDelete bool
 	// deleting hides delete while a delete runs
@@ -242,7 +155,6 @@ type Screen struct {
 	// sharing hides share while a share or unshare runs
 	sharing     bool
 	loadingMore bool
-	attaching   bool
 	picking     bool
 
 	// from is the screen that opened the thread, to return to it. It is empty for a post opened from the feed.
@@ -255,8 +167,6 @@ type Screen struct {
 	content struct {
 		status *ui.Status
 		filter *ui.Filter
-		field  *ui.Editor
-		prompt *ui.Field
 		feed   *ui.List
 		thread *ui.List
 		links  *ui.List
@@ -270,27 +180,18 @@ type Screen struct {
 // otherwise. With hideImages it shows no images. It draws avatars with faces. The composer indents by indent spaces.
 func New(service *Service, graphics *ui.Graphics, faces *person.Faces, hideImages bool, indent int) Screen {
 	result := Screen{
-		service:   service,
-		faces:     faces,
-		pictures:  newPictures(service, graphics, hideImages),
-		markdown:  ui.NewMarkdown(),
-		images:    make(map[int]string),
-		mentions:  make(map[string]sdk.UserDetails),
-		drafts:    make(map[sdk.CommunityPostId]sdk.RichDetails),
-		peeks:     make(map[sdk.CommunityPostId]*sdk.CommunityPostDetails),
-		peeking:   make(map[sdk.CommunityPostId]bool),
-		attachDir: "~/",
+		service:  service,
+		faces:    faces,
+		pictures: newPictures(service, graphics, hideImages),
+		markdown: ui.NewMarkdown(),
+		composer: newComposer(indent),
+		drafts:   make(map[sdk.CommunityPostId]sdk.RichDetails),
+		peeks:    make(map[sdk.CommunityPostId]*sdk.CommunityPostDetails),
+		peeking:  make(map[sdk.CommunityPostId]bool),
 	}
 
 	result.content.status = ui.NewStatus()
 	result.content.filter = ui.NewFilter()
-	result.content.field = ui.NewEditor(indent, charLimit)
-
-	prompt := textinput.New()
-	prompt.Prompt = ""
-	prompt.Placeholder = "path to a png, jpeg or gif, or drop a file here"
-	result.content.prompt = ui.NewField(prompt)
-	result.content.prompt.Title = "attach image"
 	result.content.feed = ui.NewList()
 	result.content.feed.SetGap(1)
 	result.content.thread = ui.NewList()
@@ -486,51 +387,11 @@ func (s Screen) loadReplies() tea.Cmd {
 	})
 }
 
-// submit saves the edit, or sends the draft and closes the composer. The new post or reply gets selected.
-func (s *Screen) submit() tea.Cmd {
-	if s.user == nil {
-		return nil
-	}
-
-	rich := s.draft()
-	if _, err := payload(rich); err != nil {
-		return screen.Send(failedMsg{err: err})
-	}
-
-	if id := s.editing; id != nil {
-		s.submitting = true
-		s.unfocusComposer()
-		return s.request("saving", func() (tea.Msg, error) {
-			return doneMsg{edited: id, err: s.service.edit(s.user, *id, rich)}, nil
-		})
-	}
-
-	var o outgoing
-	if s.mode == modePost {
-		replyTo := s.replyTo
-		o.replyTo, o.thread, o.continueThread = &replyTo, s.details.Post.Id, s.continues()
-	}
-
-	o.post.Private = s.privatePost()
-	s.forgetDraft(s.drafting)
-	s.content.field.SetValue("")
-	s.closeComposer()
-	cmd := s.queue(o, rich)
-	if s.mode == modePost {
-		s.content.thread.Select(s.content.thread.Len() - 1)
-	} else {
-		s.content.feed.Select(0)
-	}
-
-	return tea.Batch(cmd, s.peek())
-}
-
 // react sends emoji as a reply to replyTo. A draft in the composer stays.
-func (s *Screen) react(emoji string) tea.Cmd {
-	replyTo := s.replyTo
+func (s *Screen) react(replyTo sdk.CommunityPost, emoji string) tea.Cmd {
 	o := outgoing{replyTo: &replyTo, thread: replyTo.Id, reaction: true}
 	if s.mode == modePost {
-		o.thread, o.continueThread = s.details.Post.Id, s.continues()
+		o.thread, o.continueThread = s.details.Post.Id, s.continues(replyTo)
 	}
 
 	return s.queue(o, sdk.RichDetails{Markdown: emoji})
@@ -542,15 +403,15 @@ func (s Screen) answers() int {
 	return len(replies)
 }
 
-// continues reports whether the reply is the next post of the thread and not a split.
-func (s Screen) continues() bool {
-	return s.threadEnd() && s.answers() == 0
+// continues reports whether a reply to replyTo is the next post of the thread and not a split.
+func (s Screen) continues(replyTo sdk.CommunityPost) bool {
+	return s.threadEnd(replyTo) && s.answers() == 0
 }
 
-// threadEnd reports whether the reply goes to the opened post and that post has parents, as the web checks before
-// it continues or splits a thread.
-func (s Screen) threadEnd() bool {
-	return s.mode == modePost && s.editing == nil && s.replyTo.Id == s.details.Post.Id && len(s.details.Upstream) > 0
+// threadEnd reports whether replyTo is the opened post and has parents, as the web checks before a reply continues or
+// splits a thread.
+func (s Screen) threadEnd(replyTo sdk.CommunityPost) bool {
+	return s.mode == modePost && replyTo.Id == s.details.Post.Id && len(s.details.Upstream) > 0
 }
 
 func (s Screen) delete(id sdk.CommunityPostId) tea.Cmd {
@@ -738,7 +599,7 @@ func (s *Screen) open(post sdk.CommunityPost, upstream []sdk.CommunityPost) stri
 	s.closeComposer()
 	s.picking, s.confirmDelete = false, false
 	s.clearNewUnread(post.Id)
-	s.content.field.SetValue("")
+	s.composer.field.SetValue("")
 	s.content.feed.Set(s.feedItems()...)
 	s.content.thread.Reset(s.threadItems()...)
 	return freed
@@ -753,7 +614,7 @@ func (s *Screen) openPeeked() {
 	s.picking, s.confirmDelete = false, false
 	s.details, s.replies, s.repliesNext = details, details.Replies.Data, details.Replies.NextId
 	s.clearNewUnread(details.Post.Id)
-	s.content.field.SetValue("")
+	s.composer.field.SetValue("")
 	s.content.feed.Set(s.feedItems()...)
 }
 
@@ -842,184 +703,6 @@ func (s *Screen) stopPicking() {
 	s.picking = false
 }
 
-// locked reports whether an upload or the post is running. A locked composer takes no keys.
-func (s Screen) locked() bool {
-	return s.submitting || s.uploads > 0
-}
-
-// unfocusComposer dims the text field and path prompt while the composer is locked.
-func (s *Screen) unfocusComposer() {
-	s.content.field.Update(ui.UnfocusMsg{})
-	s.content.prompt.Update(ui.UnfocusMsg{})
-}
-
-// focusComposer moves typing back once the composer unlocks. It focuses the path prompt while attaching, and the text
-// field otherwise.
-func (s *Screen) focusComposer() tea.Cmd {
-	if !s.composing || s.locked() {
-		return nil
-	}
-
-	if s.attaching {
-		_, cmd := s.content.prompt.Update(ui.FocusMsg{})
-		return cmd
-	}
-
-	_, cmd := s.content.field.Update(ui.FocusMsg{})
-	return cmd
-}
-
-// stopAttaching hides path prompt and moves typing back to the text field.
-func (s *Screen) stopAttaching() tea.Cmd {
-	s.attaching = false
-	s.content.prompt.Update(ui.UnfocusMsg{})
-	_, cmd := s.content.field.Update(ui.FocusMsg{})
-	return cmd
-}
-
-// attach puts an [image N] token at the cursor and runs upload, which returns the URL of the image. The token stands
-// for the image until the upload ends, and goes away if it fails. prompt keeps the path prompt open until it succeeds.
-func (s *Screen) attach(prompt bool, upload func(*transfer) (string, error)) tea.Cmd {
-	if s.user == nil {
-		return nil
-	}
-
-	field := s.content.field
-	text, cursor := field.Value(), field.Cursor()
-	// numbering starts over once the draft has no images
-	if s.uploads == 0 && !tokenPattern.MatchString(text) {
-		clear(s.images)
-		s.nextImage = 0
-	}
-
-	s.nextImage++
-	n := s.nextImage
-	token := fmt.Sprintf("[image %d]\n", n)
-	if cursor > 0 && text[cursor-1] != '\n' {
-		token = "\n" + token
-	}
-
-	if err := field.Replace(cursor, cursor, token); err != nil {
-		return screen.Send(failedMsg{err: fmt.Errorf("draft too long for another image")})
-	}
-
-	s.images[n] = ""
-	s.uploads++
-	progress := &transfer{}
-	s.transfers = append(s.transfers, progress)
-	s.unfocusComposer()
-	return s.request("uploading image", func() (tea.Msg, error) {
-		url, err := upload(progress)
-		return attachedMsg{n: n, url: url, err: err, prompt: prompt}, nil
-	})
-}
-
-// removeToken removes the token of image n from the draft, with the line break after it, keeping the cursor in place.
-func (s *Screen) removeToken(n int) {
-	pattern := regexp.MustCompile(fmt.Sprintf(`\[image %d\]\n?`, n))
-	if found := pattern.FindStringIndex(s.content.field.Value()); found != nil {
-		s.content.field.Replace(found[0], found[1], "") //nolint:errcheck
-	}
-}
-
-// draft returns the draft as rich text. Image tokens turn into their markdown, except tokens of uploads in flight, and
-// mention tokens into references to their entities.
-func (s Screen) draft() sdk.RichDetails {
-	text := tokenPattern.ReplaceAllStringFunc(s.content.field.Value(), func(token string) string {
-		n, _ := strconv.Atoi(tokenPattern.FindStringSubmatch(token)[1])
-		if markdown := s.images[n]; markdown != "" {
-			return markdown
-		}
-
-		return token
-	})
-
-	rich := sdk.RichDetails{Entities: make(map[sdk.RichEntityId]sdk.RichEntityDetails)}
-	rich.Markdown = mentionTokenPattern.ReplaceAllStringFunc(text, func(token string) string {
-		user, ok := s.mentions[token]
-		if !ok {
-			return token
-		}
-
-		id := sdk.NewRichEntityId(int64(len(rich.Entities)))
-		rich.Entities[id] = sdk.RichEntityDetails{Type: "mention", User: &user}
-		return id.Markdown()
-	})
-
-	return rich
-}
-
-// mentionToken returns the token that stands for a mention of user in the draft. Friends whose cut nicknames match get
-// numbered tokens.
-func (s *Screen) mentionToken(user sdk.UserDetails) string {
-	label := "@" + strings.NewReplacer("]", "", "\n", " ").Replace(mentionName(user))
-	token := "[" + label + "]"
-	for n := 2; ; n++ {
-		if known, ok := s.mentions[token]; !ok || known.Id == user.Id {
-			break
-		}
-
-		token = fmt.Sprintf("[%s %d]", label, n)
-	}
-
-	s.mentions[token] = user
-	return token
-}
-
-// setDraft fills the text field with rich, showing its mentions and images as tokens.
-func (s *Screen) setDraft(rich sdk.RichDetails) {
-	if s.uploads == 0 {
-		clear(s.images)
-		s.nextImage = 0
-	}
-
-	clear(s.mentions)
-	text := mentions(rich, s.mentionToken)
-	s.content.field.SetValue(imagePattern.ReplaceAllStringFunc(text, func(markdown string) string {
-		s.nextImage++
-		s.images[s.nextImage] = markdown
-		return fmt.Sprintf("[image %d]", s.nextImage)
-	}))
-}
-
-// promptPath returns the chosen completion of the attach prompt, or the typed path when there are no completions.
-func (s Screen) promptPath() string {
-	typed := s.content.prompt.Value()
-	if len(s.files) == 0 {
-		return typed
-	}
-
-	dir, _ := imagefile.Split(typed)
-	return dir + s.files[min(s.suggestion, len(s.files)-1)]
-}
-
-// completePath puts the chosen completion into the attach prompt.
-func (s *Screen) completePath() {
-	prompt := s.content.prompt.Raw()
-	prompt.SetValue(s.promptPath())
-	prompt.CursorEnd()
-	s.refreshFiles()
-}
-
-// refreshFiles completes the path typed into the attach prompt and describes the file it points to.
-func (s *Screen) refreshFiles() {
-	s.files, s.suggestion = imagefile.Completions(s.content.prompt.Value()), 0
-	s.describeFile()
-}
-
-// describeFile describes the file the attach prompt points to, or why it can't be attached.
-func (s *Screen) describeFile() {
-	info, err := imagefile.Describe(s.promptPath(), imagefile.MaxBytes)
-	switch {
-	case err != nil:
-		s.fileInfo = ui.DangerStyle.Render(err.Error())
-	case info != "":
-		s.fileInfo = ui.MutedStyle.Render(info)
-	default:
-		s.fileInfo = ""
-	}
-}
-
 // up opens parent i of the opened post. If the user came from that parent, it returns from the stack at its saved
 // position. Otherwise it opens with the next post down the thread selected.
 func (s *Screen) up(i int) tea.Cmd {
@@ -1104,7 +787,7 @@ func (s *Screen) restore() tea.Cmd {
 	s.picking, s.confirmDelete = false, false
 	s.details, s.replies, s.repliesNext = view.details, view.replies, view.repliesNext
 	freed := s.dropPictures()
-	s.content.field.SetValue("")
+	s.composer.field.SetValue("")
 	s.content.thread.Reset(s.threadItems()...)
 	s.content.thread.SetPosition(view.cursor, view.scroll)
 	return tea.Batch(raw(freed), s.loadPictures(), s.loadDetails(view.details.Post.Descriptor()))
@@ -1133,115 +816,13 @@ func (s *Screen) leave() tea.Cmd {
 	}
 
 	s.details = nil
-	s.content.field.SetValue("")
+	s.composer.field.SetValue("")
 	s.content.status.Set("")
 	s.content.feed.Set(s.feedItems()...)
 	s.pending = &root
 	s.selectPending()
 	peek := s.peek()
 	return tea.Batch(raw(s.dropPictures()), peek)
-}
-
-// scrollPreview moves the preview by msg, a move, scroll, jump or wheel turn. It reports whether msg was one of them.
-func (s *Screen) scrollPreview(msg tea.Msg) bool {
-	last := max(lipgloss.Height(s.body(richText(s.draft()), s.textWidth()))-s.previewRows(), 0)
-	var direction ui.Direction
-	step := 1
-	switch msg := msg.(type) {
-	case ui.MoveMsg:
-		direction = msg.Direction
-	case ui.WheelMsg:
-		direction = msg.Direction
-	case ui.ScrollMsg:
-		direction, step = msg.Direction, max(s.previewRows()/2, 1)
-	case ui.JumpMsg:
-		direction, step = msg.Direction, last
-	default:
-		return false
-	}
-
-	if direction == ui.DirectionUp {
-		step = -step
-	}
-
-	s.previewOffset = max(min(s.previewOffset+step, last), 0)
-	return true
-}
-
-// openComposer shows the composer, and typing goes to its text field in insert mode. It loads friends to mention.
-func (s *Screen) openComposer() tea.Cmd {
-	s.composing = true
-	if s.editing == nil {
-		s.drafting = sdk.CommunityPostId{}
-		if s.mode == modePost {
-			s.drafting = s.replyTo.Id
-		}
-
-		s.setDraft(s.drafts[s.drafting])
-	}
-
-	s.content.field.StartInsert()
-	return s.loadFriends()
-}
-
-// loadFriends loads the friends the composer suggests to mention. On failure it only logs the error.
-func (s Screen) loadFriends() tea.Cmd {
-	if s.user == nil {
-		return nil
-	}
-
-	user := s.user
-	return func() tea.Msg {
-		friends, err := s.service.friends(user)
-		if err != nil {
-			slog.Error("failed to load friends", "err", err)
-			return nil
-		}
-
-		return router.TargetMsg{Type: screen.TypeCommunity, Inner: friendsMsg{user: user, friends: friends}}
-	}
-}
-
-// edited reports whether the composer holds changes to a post.
-func (s Screen) edited() bool {
-	return s.composing && s.editing != nil && s.content.field.Value() != s.original
-}
-
-// keepDraft keeps the text of the composer for the next time the user writes to the same post.
-func (s *Screen) keepDraft() {
-	if strings.TrimSpace(s.content.field.Value()) == "" {
-		s.forgetDraft(s.drafting)
-		return
-	}
-
-	s.drafts[s.drafting] = s.draft()
-	s.saveDraft(s.drafting)
-}
-
-// forgetDraft drops the kept draft with id. Only a new post can be private, so dropping its draft resets private.
-func (s *Screen) forgetDraft(id sdk.CommunityPostId) {
-	delete(s.drafts, id)
-	if id == (sdk.CommunityPostId{}) {
-		s.private = false
-	}
-
-	s.saveDraft(id)
-}
-
-// closeComposer hides the composer. Its draft stays for the next one, except for an edit.
-func (s *Screen) closeComposer() {
-	if s.composing && s.editing == nil {
-		s.keepDraft()
-	}
-
-	s.stopAttaching()
-	s.composing, s.previewing, s.menu, s.confirmDiscard, s.confirmThread = false, false, false, false, false
-	s.suggestion, s.hidden = 0, ""
-	s.content.field.Update(ui.UnfocusMsg{})
-	if s.editing != nil {
-		s.editing = nil
-		s.content.field.SetValue("")
-	}
 }
 
 func (s Screen) owns(post sdk.CommunityPost) bool {
@@ -1264,6 +845,10 @@ func (s Screen) sharedByUser() bool {
 }
 
 func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
+	if cmd, ok := s.write(msg); ok {
+		return s, cmd
+	}
+
 	switch msg := msg.(type) {
 	case ui.ActionMsg:
 		action := ui.Dispatch(s.actions(), msg)
@@ -1273,11 +858,11 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		}
 
 		if _, ok := action.(discardMsg); !ok {
-			s.confirmDiscard = false
+			s.composer.confirmDiscard = false
 		}
 
 		if _, ok := action.(submitMsg); !ok {
-			s.confirmThread = false
+			s.composer.confirmThread = false
 		}
 
 		if _, ok := action.(reactWithMsg); !ok {
@@ -1285,7 +870,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		}
 
 		// any key closes the menu, whether it chose something or not
-		s.menu = false
+		s.composer.menu = false
 		if action == nil {
 			return s, nil
 		}
@@ -1312,7 +897,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			}
 		}
 
-		s.user, s.self, s.outbox, s.friends = nil, nil, nil, nil
+		s.user, s.self, s.outbox, s.composer.friends = nil, nil, nil, nil
 		s.mode = modeList
 		s.stack, s.from = nil, ""
 		s.peeked = nil
@@ -1323,9 +908,9 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.details, s.replies, s.repliesNext = nil, nil, nil
 		s.closeComposer()
 		clear(s.drafts)
-		s.private = false
+		s.composer.private = false
 		s.confirmDelete, s.loadingMore = false, false
-		s.content.field.SetValue("")
+		s.composer.field.SetValue("")
 		s.content.status.Set("")
 		s.content.filter.Clear()
 		s.content.feed.Reset()
@@ -1336,10 +921,6 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.mode = modeList
 		s.loadSaved()
 		return s, tea.Batch(s.peek(), s.loadList(nil))
-	case saveDraftMsg:
-		s.saving = false
-		s.saveComposer()
-		return s, nil
 	case screen.MinuteMsg, screen.FacesMsg:
 		// rebuilt items show fresh relative times and avatars
 		s.refresh()
@@ -1503,7 +1084,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		return s, s.leave()
 	case screen.ReselectMsg:
 		// like h to the list, it never leaves an open composer
-		if s.mode == modeList || s.composing {
+		if s.mode == modeList || s.composer.open {
 			return s, nil
 		}
 
@@ -1522,13 +1103,6 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		}
 
 		return s, s.up(0)
-	case composeMsg:
-		// a reply goes to the selected post. Every item of a thread is a post, so the cursor is always on one.
-		if s.mode == modePost {
-			s.replyTo, _ = s.cursorPost()
-		}
-
-		return s, s.openComposer()
 	case reactMsg:
 		if post, ok := s.cursorPost(); ok {
 			s.reactTo, s.reaction = &post, ""
@@ -1542,59 +1116,20 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			return s, nil
 		}
 
-		s.replyTo = *s.reactTo
-		if s.threadEnd() && s.answers() == 1 && s.reaction == "" {
+		replyTo := *s.reactTo
+		if s.threadEnd(replyTo) && s.answers() == 1 && s.reaction == "" {
 			s.reaction = msg.emoji
 			return s, nil
 		}
 
 		s.reactTo, s.reaction = nil, ""
-		return s, s.react(msg.emoji)
-	case newPostMsg:
-		var left tea.Cmd
-		if s.mode == modePost {
-			left = s.leave()
-		}
-
-		return s, tea.Batch(left, s.openComposer())
+		return s, s.react(replyTo, msg.emoji)
 	case copyMsg:
 		return s, tea.Batch(tea.SetClipboard(msg.text), s.content.status.Notice("copied "+msg.what))
 	case authorMsg:
 		return s, tea.Sequence(
 			screen.Send(router.TargetMsg{Type: screen.TypeUser, Inner: screen.OpenUserMsg{Person: msg.owner, From: screen.TypeCommunity}}),
 			screen.Send(screen.ChangeMsg{NewType: screen.TypeUser}))
-	case editMsg:
-		post, _ := s.cursorPost()
-		s.editing = &post.Id
-		s.setDraft(*post.Rich)
-		s.original = s.content.field.Value()
-		return s, s.openComposer()
-	case closeMsg:
-		// closing drops an edit, so changes ask first
-		if s.edited() {
-			s.confirmDiscard = true
-			return s, nil
-		}
-
-		kept := s.editing == nil
-		s.closeComposer()
-		s.refresh()
-		if kept && s.hasDraft(s.drafting) {
-			return s, s.content.status.Notice("draft kept")
-		}
-
-		return s, nil
-	case ui.WriteMsg:
-		return s.Update(submitMsg{})
-	case ui.QuitMsg:
-		if !msg.Discard {
-			return s.Update(closeMsg{})
-		}
-
-		s.content.field.SetValue("")
-		s.closeComposer()
-		s.refresh()
-		return s, nil
 	case filterMsg:
 		s.content.filter.Start()
 		return s, nil
@@ -1606,76 +1141,6 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.content.filter.Clear()
 		s.content.feed.Reset(s.feedItems()...)
 		return s, s.peek()
-	case menuMsg:
-		s.menu = true
-		return s, nil
-	case closeMenuMsg:
-		// the action already closed the menu
-		return s, nil
-	case completeMsg:
-		found := s.suggestions()
-		// the shortcode replaces the typed name after its colon, so the cursor ends up after it
-		cursor := s.content.field.Cursor()
-		s.content.field.Replace(cursor-len(s.shortcodeQuery()), cursor, found[min(s.suggestion, len(found)-1)].Name+":") //nolint:errcheck
-		s.suggestion = 0
-		return s, nil
-	case mentionMsg:
-		found := s.mentionSuggestions()
-		query, _ := s.mentionQuery()
-		// the token replaces the typed @ and name, and the space after it ends the mention
-		cursor := s.content.field.Cursor()
-		s.content.field.Replace(cursor-len(query)-1, cursor, s.mentionToken(found[min(s.suggestion, len(found)-1)])+" ") //nolint:errcheck
-		s.suggestion = 0
-		return s, nil
-	case friendsMsg:
-		// drop the friends of an account that logged out before they arrived
-		if msg.user == s.user {
-			s.friends = msg.friends
-		}
-
-		return s, nil
-	case privateMsg:
-		s.private = !s.private
-		return s, nil
-	case chooseMsg:
-		if s.attaching {
-			n := len(s.files)
-			s.suggestion = (s.suggestion + msg.step + n) % n
-			s.describeFile()
-			return s, nil
-		}
-
-		n := len(s.suggestions()) + len(s.mentionSuggestions())
-		s.suggestion = (s.suggestion + msg.step + n) % n
-		return s, nil
-	case hideSuggestionsMsg:
-		s.hidden = s.typedQuery()
-		return s, nil
-	case discardMsg:
-		if s.confirmDiscard {
-			s.confirmDiscard = false
-			if s.editing != nil {
-				s.closeComposer()
-				return s, nil
-			}
-
-			s.content.field.SetValue("")
-			s.forgetDraft(s.drafting)
-			return s, nil
-		}
-
-		s.confirmDiscard = true
-		return s, nil
-	case cancelDiscardMsg:
-		s.confirmDiscard = false
-		return s, nil
-	case previewMsg:
-		s.previewing, s.previewOffset = !s.previewing, 0
-		if s.previewing {
-			return s, s.loadMedia(media(richText(s.draft())))
-		}
-
-		return s, nil
 	case deleteMsg:
 		if s.confirmDelete {
 			post, _ := s.cursorPost()
@@ -1688,119 +1153,18 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case shareMsg:
 		s.sharing = true
 		return s, s.share(s.details.Post.Descriptor(), !s.sharedByUser())
-	case attachMsg:
-		s.attaching = true
-		prompt := s.content.prompt.Raw()
-		prompt.SetValue(s.attachDir)
-		prompt.CursorEnd()
-		s.refreshFiles()
-		s.content.field.Update(ui.UnfocusMsg{})
-		_, cmd := s.content.prompt.Update(ui.FocusMsg{})
-		return s, cmd
-	case completePathMsg:
-		s.completePath()
-		return s, nil
-	case attachDoneMsg:
-		// enter on a directory opens it
-		path := s.promptPath()
-		dir, name := imagefile.Split(path)
-		if dir != "" && name == "" {
-			s.completePath()
-			return s, nil
-		}
-
-		if dir != "" {
-			s.attachDir = dir
-		}
-
-		return s, s.attach(true, func(progress *transfer) (string, error) {
-			return s.service.upload(s.user, path, progress)
-		})
-	case cancelAttachMsg:
-		return s, s.stopAttaching()
-	case pasteImageMsg:
-		return s, s.attach(false, func(progress *transfer) (string, error) {
-			return s.service.uploadClipboard(s.user, progress)
-		})
-	case tea.PasteMsg:
-		// image files dropped onto the composer upload in place of pasting their paths
-		if !s.composing || s.previewing || s.locked() {
-			break
-		}
-
-		paths := imagefile.Dropped(msg.Content)
-		if paths == nil {
-			break
-		}
-
-		var cmds []tea.Cmd
-		if s.attaching {
-			cmds = append(cmds, s.stopAttaching())
-		}
-
-		for _, path := range paths {
-			cmds = append(cmds, s.attach(false, func(progress *transfer) (string, error) {
-				return s.service.upload(s.user, path, progress)
-			}))
-		}
-
-		return s, tea.Batch(cmds...)
 	case ui.ClickMsg:
 		// while the composer is open, a click keeps typing in it instead of selecting a post
-		if s.composing {
+		if s.composer.open {
 			return s, nil
 		}
 
 		if left, _ := ui.Split(s.width); left > 0 && !s.picking {
 			return s.clickPane(msg, msg.X < left)
 		}
-	case ui.UnfocusMsg:
-		// a click while typing the path cancels attaching
-		if s.attaching {
-			s.stopAttaching()
-			return s, nil
-		}
-	case attachedMsg:
-		s.uploads--
-		if s.uploads == 0 {
-			s.transfers = nil
-			s.content.status.Set("")
-		}
-
-		// a failed upload leaves the prompt open with its path, to fix it or try again
-		if msg.err != nil {
-			s.removeToken(msg.n)
-			delete(s.images, msg.n)
-			s.content.status.Set(ui.DangerStyle.Render(screen.ErrorText(msg.err)))
-			return s, s.focusComposer()
-		}
-
-		s.images[msg.n] = "![](" + msg.url + ")"
-		if msg.prompt && s.attaching {
-			s.stopAttaching()
-		}
-
-		cmd := s.focusComposer()
-		if s.livePreview() {
-			cmd = tea.Batch(cmd, s.loadMedia(media(richText(s.draft()))))
-		}
-
-		return s, cmd
 	case cancelDeleteMsg:
 		s.confirmDelete = false
 		return s, nil
-	case cancelThreadMsg:
-		s.confirmThread = false
-		return s, nil
-	case submitMsg:
-		// a second reply to a post in a thread starts a new one, so it asks first
-		if s.threadEnd() && s.answers() == 1 && !s.confirmThread {
-			s.confirmThread = true
-			return s, nil
-		}
-
-		s.confirmThread = false
-		return s, s.submit()
 	case undoMsg:
 		if !s.undoable() {
 			return s, nil
@@ -1877,23 +1241,6 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.content.status.Done()
 		s.content.thread.Set(s.threadItems()...)
 		return s, s.loadPictures()
-	case doneMsg:
-		s.submitting = false
-		if msg.err != nil {
-			s.content.status.Set(ui.DangerStyle.Render(screen.ErrorText(msg.err)))
-			return s, s.focusComposer()
-		}
-
-		// the user may have left while it was saving, and write something else by now
-		var focus tea.Cmd
-		if s.editing == msg.edited {
-			s.closeComposer()
-		} else {
-			focus = s.focusComposer()
-		}
-
-		cmd := s.reload()
-		return s, tea.Batch(focus, cmd, s.content.status.Notice("saved"))
 	case deletedMsg:
 		s.deleting = false
 		if msg.err != nil {
@@ -1957,38 +1304,8 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	}
 
 	// the open composer takes typing and focus, and the list stays where it is
-	if s.composing {
-		// the preview has no field to type in, so moves and scrolls scroll a long draft
-		if s.previewing && s.scrollPreview(msg) {
-			return s, nil
-		}
-
-		if s.locked() {
-			return s, nil
-		}
-
-		if s.attaching {
-			typed := s.content.prompt.Value()
-			_, cmd := s.content.prompt.Update(msg)
-			if s.content.prompt.Value() != typed {
-				s.refreshFiles()
-			}
-
-			return s, cmd
-		}
-
-		// typing a different shortcode or mention chooses its first suggestion again
-		typed, text := s.typedQuery(), s.content.field.Value()
-		_, cmd := s.content.field.Update(msg)
-		if s.typedQuery() != typed {
-			s.suggestion = 0
-		}
-
-		if s.content.field.Value() != text {
-			cmd = tea.Batch(cmd, s.saveSoon())
-		}
-
-		return s, cmd
+	if s.composer.open {
+		return s, s.typeText(msg)
 	}
 
 	// moving to another post cancels the delete confirmation, which is for the selected post

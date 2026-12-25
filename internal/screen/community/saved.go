@@ -53,7 +53,7 @@ func (s *Screen) loadSaved() {
 		}
 
 		s.drafts[saved.Post] = saved.Rich
-		s.private = s.private || saved.Private
+		s.composer.private = s.composer.private || saved.Private
 	}
 
 	var page sdk.Cursor[sdk.CommunityPost]
@@ -75,9 +75,9 @@ func (s Screen) saveDraft(post sdk.CommunityPostId) {
 		return
 	}
 
-	saved := savedDraft{Post: post, Rich: s.drafts[post], Private: post == sdk.CommunityPostId{} && s.private}
-	if s.composing && s.editing == nil && s.drafting == post {
-		saved.Rich = s.draft()
+	saved := savedDraft{Post: post, Rich: s.drafts[post], Private: post == sdk.CommunityPostId{} && s.composer.private}
+	if s.composer.drafting() && s.composer.draftID() == post {
+		saved.Rich = s.composer.draft()
 	}
 
 	for _, o := range s.outbox {
@@ -99,14 +99,14 @@ func (s Screen) saveDraft(post sdk.CommunityPostId) {
 // saveComposer saves the draft in the composer. While it is closed there is none, and saving could delete a draft that
 // another copy of the app wrote.
 func (s Screen) saveComposer() {
-	if s.composing && s.editing == nil {
-		s.saveDraft(s.drafting)
+	if s.composer.drafting() {
+		s.saveDraft(s.composer.draftID())
 	}
 }
 
 // saveSoon saves the draft in the composer in a moment, once for all keys typed until then.
 func (s *Screen) saveSoon() tea.Cmd {
-	if s.saving || s.editing != nil {
+	if s.saving || s.composer.editing != nil {
 		return nil
 	}
 

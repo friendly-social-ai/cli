@@ -7,12 +7,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"git.getfriend.ly/ai/cli/internal/imagefile"
 	"git.getfriend.ly/ai/cli/internal/keys"
 	"git.getfriend.ly/ai/cli/internal/person"
 	"git.getfriend.ly/ai/cli/internal/router"
@@ -36,29 +34,15 @@ var (
 	headingPattern = regexp.MustCompile(`^#{1,6}\s`)
 	// inlineMarks removes bold and code marks.
 	inlineMarks = strings.NewReplacer("**", "", "__", "", "`", "")
-	// shortcodeQueryPattern matches a shortcode being typed at the end of text and captures its name. The colon starts
-	// a word, so times like 10:30 and links don't count.
-	shortcodeQueryPattern = regexp.MustCompile(`(?:^|\s):([A-Za-z0-9_+-]{2,})$`)
 	// emphasisPattern matches text between single stars or underscores and captures what comes before it and the text.
 	emphasisPattern = regexp.MustCompile(`(^|[\s("'])(?:\*([^\s*](?:[^*]*[^\s*])?)\*|_([^\s_](?:[^_]*[^\s_])?)_)`)
 	// entityPattern matches the markdown image that refers to an entity of rich text and captures its id.
 	entityPattern = regexp.MustCompile(`!\[[^\]]*\]\(` + regexp.QuoteMeta(sdk.RichEntityURLPrefix) + `(\d+)\)`)
 	// markdownEscaper escapes the characters that markdown can read as marks.
 	markdownEscaper = strings.NewReplacer(markdownEscapes()...)
-	// mentionQueryPattern matches a mention being typed at the end of text and captures the start of the nickname. The @
-	// starts a word, so e-mail addresses don't count.
-	mentionQueryPattern = regexp.MustCompile(`(?:^|\s)@([^\s@\[\]]*)$`)
-	// mentionTokenPattern matches the [@nickname] token that stands for a mention in the draft.
-	mentionTokenPattern = regexp.MustCompile(`\[@[^\]\n]+\]`)
-	// tokenPattern matches the [image N] token that stands for an image in the draft and captures its number.
-	tokenPattern = regexp.MustCompile(`\[image (\d+)\]`)
 )
 
 const (
-	// suggestionLimit is the number of shortcodes the composer suggests at once.
-	suggestionLimit = 6
-	// charLimit is the most characters a post may have.
-	charLimit = 10240
 	// mentionNameLimit is the most characters of a nickname a mention shows.
 	mentionNameLimit = 20
 )
@@ -116,26 +100,8 @@ func (s Screen) linkItems() []ui.Component {
 
 // actions builds keys available in the current state. While typing, only the keys that can't be text work.
 func (s Screen) actions() []ui.Action {
-	if s.composing && s.locked() {
+	if s.composer.open && s.composer.locked() {
 		return nil
-	}
-
-	if s.attaching {
-		desc := "attach"
-		if dir, name := imagefile.Split(s.promptPath()); dir != "" && name == "" {
-			desc = "open"
-		}
-
-		actions := []ui.Action{{Key: keys.Bind(desc, keys.Common.Confirm), Msg: attachDoneMsg{}}}
-
-		if len(s.files) > 0 {
-			actions = append(actions,
-				ui.Action{Key: keys.Bind("complete", keys.Common.Complete), Msg: completePathMsg{}},
-				ui.Action{Key: keys.Bind("next", keys.Common.NextSuggestion), Msg: chooseMsg{step: 1}},
-				ui.Action{Key: keys.Bind("previous", keys.Common.PreviousSuggestion), Msg: chooseMsg{step: -1}})
-		}
-
-		return append(actions, ui.Action{Key: keys.Bind("cancel", keys.Common.Cancel), Msg: cancelAttachMsg{}})
 	}
 
 	if s.picking {
@@ -154,61 +120,8 @@ func (s Screen) actions() []ui.Action {
 		}
 	}
 
-	if s.composing && s.confirmDiscard {
-		return []ui.Action{
-			{Key: keys.Bind("discard", keys.Community.Discard), Msg: discardMsg{}},
-			{Key: keys.Bind("cancel", keys.Common.Cancel), Msg: cancelDiscardMsg{}},
-		}
-	}
-
-	if s.composing && s.confirmThread {
-		return []ui.Action{
-			{Key: keys.Bind("send", keys.Common.Confirm, keys.Community.Post), Msg: submitMsg{}},
-			{Key: keys.Bind("cancel", keys.Common.Cancel), Msg: cancelThreadMsg{}},
-		}
-	}
-
-	if s.composing && s.menu {
-		return s.menuActions()
-	}
-
-	if s.composing {
-		post := ui.Action{Key: keys.Bind(s.submitLabel(), keys.Community.Post), Msg: submitMsg{}}
-		if s.previewing {
-			return []ui.Action{{Key: keys.Bind("edit", keys.Common.Cancel, keys.Community.Preview), Msg: previewMsg{}}, post}
-		}
-
-		var actions []ui.Action
-		var insert ui.Action
-		if found := s.suggestions(); len(found) > 0 {
-			name := ":" + found[min(s.suggestion, len(found)-1)].Name + ":"
-			insert = ui.Action{Key: keys.Bind("insert "+name, keys.Common.Complete, keys.Common.Confirm), Msg: completeMsg{}}
-		} else if found := s.mentionSuggestions(); len(found) > 0 {
-			name := "@" + found[min(s.suggestion, len(found)-1)].Nickname.Value()
-			insert = ui.Action{Key: keys.Bind("mention "+name, keys.Common.Complete, keys.Common.Confirm), Msg: mentionMsg{}}
-		}
-
-		if insert.Msg != nil {
-			return append(actions,
-				insert,
-				ui.Action{Key: keys.Bind("hide", keys.Common.Cancel), Msg: hideSuggestionsMsg{}},
-				post,
-				ui.Action{Key: keys.Bind("next", keys.Common.NextSuggestion), Msg: chooseMsg{step: 1}},
-				ui.Action{Key: keys.Bind("previous", keys.Common.PreviousSuggestion), Msg: chooseMsg{step: -1}},
-				ui.Action{Key: keys.Bind("menu", keys.Community.Menu), Msg: menuMsg{}})
-		}
-
-		if s.content.field.Value() != "" {
-			actions = append(actions, post)
-		}
-
-		actions = append(actions, ui.Action{Key: keys.Bind("menu", keys.Community.Menu), Msg: menuMsg{}})
-		// esc goes to the text field until it is in normal mode with no command typed
-		if s.content.field.Idle() {
-			actions = append(actions, ui.Action{Key: keys.Bind("close", keys.Common.Cancel), Msg: closeMsg{}})
-		}
-
-		return actions
+	if s.composer.open {
+		return s.composer.actions(s.livePreview())
 	}
 
 	if s.reactTo != nil {
@@ -385,7 +298,7 @@ const newThreadQuestion = "This reply starts a new thread, which can make the co
 
 // Choice reports whether Question is a menu to choose from, not a confirmation.
 func (s Screen) Choice() bool {
-	return s.reactTo != nil && s.reaction == "" || s.composing && s.menu
+	return s.reactTo != nil && s.reaction == "" || s.composer.open && s.composer.menu
 }
 
 // Question returns what the screen asks to confirm, or "".
@@ -398,14 +311,8 @@ func (s Screen) Question() string {
 		return "Reply to " + author + " with"
 	case s.confirmDelete:
 		return "Delete this post?"
-	case s.composing && s.menu:
-		return "Draft"
-	case s.composing && s.confirmDiscard && s.editing != nil:
-		return "Discard your changes?"
-	case s.composing && s.confirmDiscard:
-		return "Discard this draft?"
-	case s.composing && s.confirmThread:
-		return newThreadQuestion
+	case s.composer.open:
+		return s.composer.question()
 	}
 
 	return ""
@@ -423,7 +330,7 @@ func (s Screen) Entries() []screen.Entry {
 // Reselect describes what picking the community tab again does, for the router to show with the tab key. It is
 // empty in the feed, with the composer open, and where h already goes to the feed.
 func (s Screen) Reselect() string {
-	if s.mode == modeList || s.composing || s.from == "" && len(s.details.Upstream) == 0 && len(s.stack) == 0 {
+	if s.mode == modeList || s.composer.open || s.from == "" && len(s.details.Upstream) == 0 && len(s.stack) == 0 {
 		return ""
 	}
 
@@ -439,57 +346,19 @@ func openLinkAction(l link) tea.Msg {
 	return openLinkMsg{url: l.url}
 }
 
-func (s Screen) submitLabel() string {
-	switch {
-	case s.mode == modeList:
-		return "post"
-	case s.editing != nil:
-		return "save"
-	}
-
-	return "reply"
-}
-
 func (s Screen) Keys() []key.Binding {
 	return ui.Keys(s.actions())
-}
-
-// menuActions builds keys of the composer menu. Preview and discard need a draft, and private needs a mention.
-func (s Screen) menuActions() []ui.Action {
-	var actions []ui.Action
-	if s.content.field.Value() != "" && !s.livePreview() {
-		actions = append(actions, ui.Action{Key: keys.Bind("preview", keys.Community.Preview), Msg: previewMsg{}})
-	}
-
-	actions = append(actions,
-		ui.Action{Key: keys.Bind("attach image", keys.Community.Attach), Msg: attachMsg{}},
-		ui.Action{Key: keys.Bind("paste image", keys.Community.PasteImage), Msg: pasteImageMsg{}})
-	// as on the web, only a new post that mentions someone can be private
-	if s.mode == modeList && len(s.draft().Entities) > 0 {
-		desc := "make private"
-		if s.private {
-			desc = "make public"
-		}
-
-		actions = append(actions, ui.Action{Key: keys.Bind(desc, keys.Community.Private), Msg: privateMsg{}})
-	}
-
-	if s.content.field.Value() != "" {
-		actions = append(actions, ui.Action{Key: keys.Bind("discard draft", keys.Community.Discard), Msg: discardMsg{}})
-	}
-
-	return append(actions, ui.Action{Key: keys.Bind("back", keys.Common.Cancel, keys.Community.Menu), Msg: closeMenuMsg{}})
 }
 
 // Typing reports whether the composer or the filter takes typed text. The menu, the preview and the discard
 // confirmation don't.
 func (s Screen) Typing() bool {
-	return s.composing && !s.previewing && !s.confirmDiscard && !s.confirmThread && !s.menu || s.content.filter.Typing()
+	return s.composer.typing() || s.content.filter.Typing()
 }
 
 // Unsaved reports whether there are changes to a post. Drafts are saved.
 func (s Screen) Unsaved() bool {
-	return s.edited()
+	return s.composer.edited()
 }
 
 // Badge returns the number of new posts for the tab, empty when there are none.
@@ -503,17 +372,7 @@ func (s Screen) Badge() string {
 
 // Progress returns how much of the image uploads is sent, from 0 to 1. ok is false when none runs.
 func (s Screen) Progress() (done float64, ok bool) {
-	var sent, size int64
-	for _, t := range s.transfers {
-		sent += t.sent.Load()
-		size += t.size.Load()
-	}
-
-	if size == 0 {
-		return 0, len(s.transfers) > 0
-	}
-
-	return float64(sent) / float64(size), true
+	return s.composer.progress()
 }
 
 // News returns the number of posts that a refresh would add.
@@ -524,7 +383,7 @@ func (s Screen) News() int {
 // Context names what the screen shows besides the list, for the help panel title.
 func (s Screen) Context() string {
 	switch {
-	case s.composing:
+	case s.composer.open:
 		return "composer"
 	case s.picking:
 		return "links"
@@ -618,12 +477,6 @@ func (s Screen) replyRow(post sdk.CommunityPost, chained bool) string {
 	head := ansi.Truncate(s.meta(post)+"  "+ui.MutedStyle.Render(Age(post.Instant)), width, "…")
 	view := s.faces.Beside(post.Owner, head+"\n"+s.postBody(post, width))
 	return indent + strings.ReplaceAll(view, "\n", "\n"+indent)
-}
-
-// hasDraft reports whether an unsent reply to post id waits. The zero id stands for a new post.
-func (s Screen) hasDraft(id sdk.CommunityPostId) bool {
-	_, ok := s.drafts[id]
-	return ok
 }
 
 // meta returns styledMeta of post with a mark for an unsent reply to it.
@@ -1060,229 +913,12 @@ func mathKey(tex string) string {
 	return "math:" + strings.TrimSpace(tex)
 }
 
-// composer renders the text field docked under the thread, and the path prompt or the menu below it.
-func (s Screen) composer() string {
-	// lines wrap where they will in the thread, and the border and padding take the margins around it
-	s.content.field.SetWidth(s.textWidth())
-	// the draft grows up to the rows the preview shows
-	s.content.field.SetMaxRows(s.previewRows())
-	// one cell narrower than the text field, since a single line input draws an extra cell for the cursor
-	s.content.prompt.Raw().SetWidth(s.textWidth() - 1)
-
-	title, placeholder := "new post", "What's on your mind?"
-	switch {
-	case s.privatePost():
-		title = "new private post"
-	case s.editing != nil:
-		title, placeholder = "edit post", "Edit your post"
-	case s.mode == modePost:
-		author, _ := metaParts(s.replyTo)
-		title, placeholder = "reply to "+author+" · "+FirstLine(s.replyTo), "Type your reply"
-	}
-
-	// the length shows past 999 characters, as on the web
-	rich := s.draft()
-	count := ""
-	if n := utf8.RuneCountInString(rich.Markdown); n > 999 {
-		count = fmt.Sprintf("%d / %d", n, charLimit)
-	}
-
-	if done, ok := s.Progress(); ok {
-		count = fmt.Sprintf("uploading %d%%", int(done*100))
-	}
-
-	if s.submitting {
-		count = "saving"
-	}
-
-	post := ":w"
-	if k := keys.Community.Post.Key(); k != "" {
-		post = k + " or :w"
-	}
-
-	placeholder += " " + post + " sends, " + keys.Common.Cancel.Key() + " twice closes"
-
-	s.content.field.Title, s.content.field.Note, s.content.field.Placeholder = title, count, placeholder
-	parts := []string{s.content.field.View()}
-	// the preview has no box, so its title goes above it
-	if s.previewing {
-		title += " · preview"
-		if count != "" {
-			title += " · " + count
-		}
-
-		parts = []string{ui.Rule(s.textWidth()) + "\n" + ui.MutedStyle.Render(ansi.Truncate(title, s.textWidth(), "…")), s.preview(richText(rich))}
-		return "  " + strings.ReplaceAll(strings.Join(parts, "\n\n"), "\n", "\n  ")
-	}
-
-	if s.livePreview() && s.content.field.Value() != "" {
-		body := ui.MutedStyle.Render("preview") + "\n\n" + s.body(richText(rich), s.textWidth())
-		parts = append(parts, "", "  "+strings.ReplaceAll(body, "\n", "\n  "))
-	}
-
-	return strings.Join(parts, "\n")
-}
-
-// livePreview reports whether the draft shows as a post under the composer while the user types. A new post on a wide
-// screen has the room for it.
-func (s Screen) livePreview() bool {
-	return s.mode == modeList && s.wide()
-}
-
-// privatePost reports whether the draft posts as a private post: a new post marked private that mentions someone.
-func (s Screen) privatePost() bool {
-	return s.mode == modeList && s.private && len(s.draft().Entities) > 0
-}
-
-// shortcodeQuery returns the name of the shortcode being typed before the cursor, like sm for :sm, or "" when there is
-// none. It needs two characters, as one would match too many.
-func (s Screen) shortcodeQuery() string {
-	text, cursor := s.content.field.Value(), s.content.field.Cursor()
-	match := shortcodeQueryPattern.FindStringSubmatch(text[strings.LastIndexByte(text[:cursor], '\n')+1 : cursor])
-	if match == nil {
-		return ""
-	}
-
-	return match[1]
-}
-
-// suggesting reports whether the composer suggests shortcodes and mentions, which it does while typing in insert mode.
-func (s Screen) suggesting() bool {
-	return s.composing && !s.previewing && !s.menu && !s.confirmDiscard && !s.confirmThread && !s.attaching && s.content.field.Inserting()
-}
-
-// suggestions returns shortcodes for the one being typed, unless esc hid them.
-func (s Screen) suggestions() []ui.Shortcode {
-	if !s.suggesting() {
-		return nil
-	}
-
-	query := s.shortcodeQuery()
-	if query == "" || ":"+query == s.hidden {
-		return nil
-	}
-
-	return ui.SuggestShortcodes(query, suggestionLimit)
-}
-
-// mentionQuery returns the start of the nickname typed after @ before the cursor, and whether there is a mention being
-// typed. A bare @ starts one with an empty query.
-func (s Screen) mentionQuery() (string, bool) {
-	text, cursor := s.content.field.Value(), s.content.field.Cursor()
-	match := mentionQueryPattern.FindStringSubmatch(text[strings.LastIndexByte(text[:cursor], '\n')+1 : cursor])
-	if match == nil {
-		return "", false
-	}
-
-	return match[1], true
-}
-
-// mentionSuggestions returns up to suggestionLimit friends whose nicknames contain the mention being typed, ignoring
-// case, unless esc hid them.
-func (s Screen) mentionSuggestions() []sdk.UserDetails {
-	if !s.suggesting() {
-		return nil
-	}
-
-	query, ok := s.mentionQuery()
-	if !ok || "@"+query == s.hidden {
-		return nil
-	}
-
-	// a name that starts with the query goes first, then one with a word that does
-	ranks := make([][]sdk.UserDetails, 3)
-	for _, friend := range s.friends {
-		if rank, ok := ui.Fuzzy(query, friend.Nickname.Value()); ok && rank < len(ranks) {
-			ranks[rank] = append(ranks[rank], friend)
-		}
-	}
-
-	found := slices.Concat(ranks...)
-	return found[:min(len(found), suggestionLimit)]
-}
-
-// typedQuery returns the shortcode or mention being typed with its : or @, or "" when there is none.
-func (s Screen) typedQuery() string {
-	if query := s.shortcodeQuery(); query != "" {
-		return ":" + query
-	}
-
-	if query, ok := s.mentionQuery(); ok {
-		return "@" + query
-	}
-
-	return ""
-}
-
-// popups returns what floats next to the composer, the nearest first: the path prompt with its completions, or the
-// suggestions for what is being typed. They fit into height lines.
-func (s Screen) popups(height int) []string {
-	width := min(s.textWidth(), 44)
-	rows := max(min(suggestionLimit, height-2), 1)
-	if s.attaching {
-		popups := []string{s.content.prompt.View()}
-		switch {
-		case len(s.files) > 0:
-			options := make([]ui.Option, len(s.files))
-			for i, name := range s.files {
-				options[i].Text = name
-			}
-
-			_, name := imagefile.Split(s.content.prompt.Value())
-			rows = max(min(suggestionLimit, height-2-lipgloss.Height(popups[0])), 1)
-			popups = append(popups, ui.Popup(s.fileInfo, options, name,
-				min(s.suggestion, len(options)-1), rows, min(s.textWidth(), 60)))
-		case s.fileInfo != "":
-			popups = append(popups, ui.Box("", s.fileInfo, ui.ColorBorder))
-		}
-
-		return popups
-	}
-
-	var options []ui.Option
-	query := s.typedQuery()
-	for _, shortcode := range s.suggestions() {
-		options = append(options, ui.Option{Text: ":" + shortcode.Name + ":", Note: shortcode.Emoji})
-	}
-
-	for _, friend := range s.mentionSuggestions() {
-		about, _, _ := strings.Cut(friend.Description.Value(), "\n")
-		options = append(options, ui.Option{Text: "@" + mentionName(friend), Note: ui.Emojize(about)})
-	}
-
-	if len(options) == 0 {
-		return nil
-	}
-
-	return []string{ui.Popup("", options, query[1:], min(s.suggestion, len(options)-1), rows, width)}
-}
-
-// previewRows returns the number of lines the preview shows at once, half of the screen like a clipped post.
-func (s Screen) previewRows() int {
-	return max(s.height/2, 5)
-}
-
-// preview renders text as the post will look, from line previewOffset. It cuts a longer draft to previewRows lines and
-// adds a position indicator.
-func (s Screen) preview(text string) string {
-	body := s.body(text, s.textWidth())
-	lines := strings.Split(body, "\n")
-	rows := s.previewRows()
-	if len(lines) <= rows {
-		return body
-	}
-
-	start := min(s.previewOffset, len(lines)-rows)
-	indicator := ui.MutedStyle.Render(fmt.Sprintf("lines %d-%d of %d · %s scroll", start+1, start+rows, len(lines), keys.Label(keys.Navigation.Down, keys.Navigation.Up, "/")))
-	return strings.Join(lines[start:start+rows], "\n") + "\n" + indicator
-}
-
 func (s Screen) View() string {
 	if s.user == nil {
 		return ui.MutedStyle.Render("log in to see community")
 	}
 
-	if s.mode == modeList && len(s.posts) == 0 && s.fresh == 0 && !s.composing {
+	if s.mode == modeList && len(s.posts) == 0 && s.fresh == 0 && !s.composer.open {
 		if s.content.status.Value() != "" {
 			return ""
 		}
@@ -1327,15 +963,15 @@ func (s Screen) feedView(width int) string {
 // post written on a wide screen takes the place of the preview.
 func (s Screen) threadView() string {
 	switch {
-	case s.composing && s.mode == modeList:
-		view := s.composer()
-		if s.previewing {
+	case s.composer.open && s.mode == modeList:
+		view := s.composerView()
+		if s.composer.previewing {
 			return view
 		}
 
 		// the field is at the top here, so popups go under it
-		top := lipgloss.Height(s.content.field.View())
-		return ui.Overlay(ui.Clip(view, s.width, s.height), strings.Join(s.popups(s.height-top), "\n"), 0, top)
+		top := lipgloss.Height(s.composer.field.View())
+		return ui.Overlay(ui.Clip(view, s.width, s.height), strings.Join(s.composer.popups(s.textWidth(), s.height-top), "\n"), 0, top)
 	case s.picking:
 		return s.under([]string{"  " + ui.MutedStyle.Render("links in this post")}, s.content.links)
 	case s.mode == modePost && len(s.details.Upstream) > 0:
@@ -1360,8 +996,8 @@ func (s Screen) under(top []string, list *ui.List) string {
 
 	// on a wide screen a new post is written in the other pane
 	dock := ""
-	if s.composing && list == s.list() && (s.mode == modePost || !s.wide()) {
-		dock = s.composer()
+	if s.composer.open && list == s.list() && (s.mode == modePost || !s.wide()) {
+		dock = s.composerView()
 	}
 
 	above := strings.Count(head, "\n")
@@ -1378,13 +1014,13 @@ func (s Screen) under(top []string, list *ui.List) string {
 	}
 
 	view = ui.Clip(view, s.width, above+max(room, 1)) + "\n\n" + dock
-	if s.previewing {
+	if s.composer.previewing {
 		return view
 	}
 
 	// popups float over the list, so the composer stays in place while they come and go
 	bottom := above + max(room, 1) + 1
-	popups := s.popups(bottom)
+	popups := s.composer.popups(s.textWidth(), bottom)
 	slices.Reverse(popups)
 	box := strings.Join(popups, "\n")
 	return ui.Overlay(view, box, 0, bottom-lipgloss.Height(box))

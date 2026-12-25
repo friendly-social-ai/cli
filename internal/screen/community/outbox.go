@@ -146,12 +146,8 @@ func (s *Screen) undo() tea.Cmd {
 	s.content.status.Set("")
 	var open tea.Cmd
 	here := s.mode == modeList && o.replyTo == nil || s.mode == modePost && o.replyTo != nil && s.details.Post.Id == o.thread
-	if !o.reaction && here && !s.composing {
-		if o.replyTo != nil {
-			s.replyTo = *o.replyTo
-		}
-
-		open = s.openComposer()
+	if !o.reaction && here && !s.composer.open {
+		open = s.openComposer(o.replyTo)
 	}
 
 	s.refresh()
@@ -165,9 +161,9 @@ func (s *Screen) restoreDraft(o outgoing) {
 	}
 
 	id, rich := o.draft(), *o.post.Rich
-	s.private = s.private || o.post.Private
-	if s.composing && s.editing == nil && s.drafting == id {
-		s.setDraft(before(rich, s.draft()))
+	s.composer.private = s.composer.private || o.post.Private
+	if s.composer.drafting() && s.composer.draftID() == id {
+		s.composer.setDraft(before(rich, s.composer.draft()))
 	} else {
 		s.drafts[id] = before(rich, s.drafts[id])
 	}
