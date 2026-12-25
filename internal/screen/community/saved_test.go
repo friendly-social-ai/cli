@@ -44,6 +44,9 @@ func setCache(t *testing.T) string {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", "")
 	t.Setenv("TMPDIR", t.TempDir())
+	// the same folders on Windows
+	t.Setenv("LocalAppData", t.TempDir())
+	t.Setenv("TMP", t.TempDir())
 	dir, err := os.UserCacheDir()
 	if err != nil {
 		t.Fatal(err)
