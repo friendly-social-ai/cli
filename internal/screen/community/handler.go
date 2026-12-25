@@ -102,9 +102,10 @@ type (
 		page *sdk.Cursor[sdk.CommunityPostReply]
 	}
 	// doneMsg reports a finished post, reply or edit. posted is the new post, if any. On err the draft stays to try again.
-	// edited is the post an edit changed.
+	// draft is the id of the sent draft, and edited the post an edit changed.
 	doneMsg struct {
 		posted *sdk.CommunityPost
+		draft  sdk.CommunityPostId
 		edited *sdk.CommunityPostId
 		err    error
 	}
@@ -207,6 +208,10 @@ type Screen struct {
 	confirmThread bool
 	// original is the text of the edited post before any change
 	original string
+	// drafts keeps unsent drafts by the post they reply to. A new post has the zero id. drafting is the id of the
+	// draft in the composer.
+	drafts   map[sdk.CommunityPostId]sdk.RichDetails
+	drafting sdk.CommunityPostId
 	// loaded tells that the details of the opened post arrived
 	loaded bool
 	// suggestion is the chosen shortcode, mention or path completion. hidden is the query, with its : or @, that esc hid
@@ -275,6 +280,7 @@ func New(service *Service, graphics *ui.Graphics, faces *person.Faces, hideImage
 		rendered:   make(map[string]string),
 		images:     make(map[int]string),
 		mentions:   make(map[string]sdk.UserDetails),
+		drafts:     make(map[sdk.CommunityPostId]sdk.RichDetails),
 		peeks:      make(map[sdk.CommunityPostId]*sdk.CommunityPostDetails),
 		attachDir:  "~/",
 	}
@@ -456,11 +462,11 @@ func (s Screen) submit() tea.Cmd {
 		return s.request("posting", func() (tea.Msg, error) {
 			if private {
 				posted, err := s.service.postPrivate(s.user, rich)
-				return doneMsg{posted: posted, err: err}, nil
+				return doneMsg{posted: posted, draft: s.drafting, err: err}, nil
 			}
 
 			posted, err := s.service.post(s.user, rich, nil, false)
-			return doneMsg{posted: posted, err: err}, nil
+			return doneMsg{posted: posted, draft: s.drafting, err: err}, nil
 		})
 	}
 
@@ -473,7 +479,7 @@ func (s Screen) submit() tea.Cmd {
 	replyTo, continueThread := s.replyTo.Descriptor(), s.threadEnd() && len(s.replies) == 0
 	return s.request("replying", func() (tea.Msg, error) {
 		posted, err := s.service.post(s.user, rich, &replyTo, continueThread)
-		return doneMsg{posted: posted, err: err}, nil
+		return doneMsg{posted: posted, draft: s.drafting, err: err}, nil
 	})
 }
 
@@ -1102,6 +1108,15 @@ func (s *Screen) scrollPreview(msg tea.Msg) bool {
 // openComposer shows the composer, and typing goes to its text field in insert mode. It loads friends to mention.
 func (s *Screen) openComposer() tea.Cmd {
 	s.composing = true
+	if s.editing == nil {
+		s.drafting = sdk.CommunityPostId{}
+		if s.mode == modePost {
+			s.drafting = s.replyTo.Id
+		}
+
+		s.setDraft(s.drafts[s.drafting])
+	}
+
 	s.content.field.StartInsert()
 	return s.loadFriends()
 }
@@ -1129,8 +1144,30 @@ func (s Screen) edited() bool {
 	return s.composing && s.editing != nil && s.content.field.Value() != s.original
 }
 
+// keepDraft keeps the text of the composer for the next time the user writes to the same post.
+func (s *Screen) keepDraft() {
+	if strings.TrimSpace(s.content.field.Value()) == "" {
+		s.forgetDraft(s.drafting)
+		return
+	}
+
+	s.drafts[s.drafting] = s.draft()
+}
+
+// forgetDraft drops the kept draft with id. Only a new post can be private, so dropping its draft resets private.
+func (s *Screen) forgetDraft(id sdk.CommunityPostId) {
+	delete(s.drafts, id)
+	if id == (sdk.CommunityPostId{}) {
+		s.private = false
+	}
+}
+
 // closeComposer hides the composer. Its draft stays for the next one, except for an edit.
 func (s *Screen) closeComposer() {
+	if s.composing && s.editing == nil {
+		s.keepDraft()
+	}
+
 	s.stopAttaching()
 	s.composing, s.previewing, s.menu, s.confirmDiscard, s.confirmThread = false, false, false, false, false
 	s.suggestion, s.hidden = 0, ""
@@ -1206,6 +1243,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.posts, s.next, s.fresh = nil, nil, 0
 		s.details, s.replies, s.repliesNext = nil, nil, nil
 		s.closeComposer()
+		clear(s.drafts)
 		s.private = false
 		s.confirmDelete, s.loadingMore = false, false
 		s.content.field.SetValue("")
@@ -1389,7 +1427,13 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			return s, nil
 		}
 
+		kept := s.editing == nil
 		s.closeComposer()
+		s.refresh()
+		if kept && s.hasDraft(s.drafting) {
+			return s, s.content.status.Notice("draft kept")
+		}
+
 		return s, nil
 	case ui.WriteMsg:
 		return s.Update(submitMsg{})
@@ -1400,6 +1444,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 
 		s.content.field.SetValue("")
 		s.closeComposer()
+		s.refresh()
 		return s, nil
 	case filterMsg:
 		s.content.filter.Start()
@@ -1462,7 +1507,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			}
 
 			s.content.field.SetValue("")
-			s.private = false
+			s.forgetDraft(s.drafting)
 			return s, nil
 		}
 
@@ -1681,9 +1726,19 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			return s, s.focusComposer()
 		}
 
-		s.content.field.SetValue("")
-		s.private = false
-		s.closeComposer()
+		if msg.edited == nil {
+			s.forgetDraft(msg.draft)
+		}
+
+		// the user may have left while it was sending, and write something else by now
+		var focus tea.Cmd
+		if s.editing == msg.edited && (msg.edited != nil || s.drafting == msg.draft) {
+			s.content.field.SetValue("")
+			s.closeComposer()
+		} else {
+			focus = s.focusComposer()
+		}
+
 		// a new post or reply gets selected once it loads
 		if msg.posted != nil {
 			s.pending = &msg.posted.Id
@@ -1693,12 +1748,12 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		switch {
 		case msg.edited != nil:
 			what = "saved"
-		case s.mode == modeList:
+		case msg.draft == (sdk.CommunityPostId{}):
 			what = "posted"
 		}
 
 		cmd := s.reload()
-		return s, tea.Batch(cmd, s.content.status.Notice(what))
+		return s, tea.Batch(focus, cmd, s.content.status.Notice(what))
 	case deletedMsg:
 		s.deleting = false
 		if msg.err != nil {

@@ -225,13 +225,18 @@ func (s Screen) actions() []ui.Action {
 
 // feedActions builds keys of the feed. The footer shows the first ones, so the most used come first.
 func (s Screen) feedActions() []ui.Action {
+	write := "new post"
+	if s.hasDraft(sdk.CommunityPostId{}) {
+		write = "continue draft"
+	}
+
 	var actions []ui.Action
 	post, ok := s.selected()
 	if ok {
 		actions = append(actions, ui.Action{Key: keys.Bind("read", keys.Navigation.Open)})
 	}
 
-	actions = append(actions, ui.Action{Key: keys.Bind("new post", keys.Community.NewPost), Msg: composeMsg{}})
+	actions = append(actions, ui.Action{Key: keys.Bind(write, keys.Community.NewPost), Msg: composeMsg{}})
 	if s.content.filter.Query() != "" {
 		actions = append(actions, ui.Action{Key: keys.Bind("clear filter", keys.Common.Cancel), Msg: clearFilterMsg{}})
 	}
@@ -248,7 +253,12 @@ func (s Screen) feedActions() []ui.Action {
 
 // threadActions builds keys of the opened post and its replies, the most used first like feedActions.
 func (s Screen) threadActions() []ui.Action {
-	actions := []ui.Action{{Key: keys.Bind("reply", keys.Community.Reply), Msg: composeMsg{}}}
+	write := "reply"
+	if post, ok := s.cursorPost(); ok && s.hasDraft(post.Id) {
+		write = "continue draft"
+	}
+
+	actions := []ui.Action{{Key: keys.Bind(write, keys.Community.Reply), Msg: composeMsg{}}}
 	first := s.content.thread.Cursor() == 0
 	if !first {
 		actions = append(actions, ui.Action{Key: keys.Bind("open", keys.Navigation.Open)})
@@ -417,9 +427,9 @@ func (s Screen) Typing() bool {
 	return s.composing && !s.previewing && !s.confirmDiscard && !s.confirmThread && !s.menu || s.content.filter.Typing()
 }
 
-// Unsaved reports whether the composer has a draft, or changes to a post.
+// Unsaved reports whether there are drafts, or changes to a post.
 func (s Screen) Unsaved() bool {
-	return s.edited() || s.editing == nil && s.content.field.Value() != ""
+	return len(s.drafts) > 0 || s.edited() || s.composing && s.editing == nil && s.content.field.Value() != ""
 }
 
 // Badge returns the number of new posts for the tab, empty when there are none.
@@ -490,7 +500,7 @@ func (s Screen) feedRow(post sdk.CommunityPost) string {
 		text = opening(s.markdown, post, width, feedRows)
 	}
 
-	lines := []string{ui.Spread(styledMeta(post), ui.MutedStyle.Render(Age(post.Instant)), width), text}
+	lines := []string{ui.Spread(s.meta(post), ui.MutedStyle.Render(Age(post.Instant)), width), text}
 	if len(post.ReplyPreviews) > 0 {
 		lines = append(lines, ui.MutedStyle.Render(ansi.Truncate("↳ "+person.Names(post.ReplyPreviews), width, "…")))
 	}
@@ -525,9 +535,24 @@ func (s Screen) replyRow(post sdk.CommunityPost, chained bool) string {
 	}
 
 	width := s.textWidth() - person.Gutter - lipgloss.Width(indent)
-	head := ansi.Truncate(styledMeta(post)+"  "+ui.MutedStyle.Render(Age(post.Instant)), width, "…")
+	head := ansi.Truncate(s.meta(post)+"  "+ui.MutedStyle.Render(Age(post.Instant)), width, "…")
 	view := s.faces.Beside(post.Owner, head+"\n"+s.postBody(post, width))
 	return indent + strings.ReplaceAll(view, "\n", "\n"+indent)
+}
+
+// hasDraft reports whether an unsent reply to post id waits. The zero id stands for a new post.
+func (s Screen) hasDraft(id sdk.CommunityPostId) bool {
+	_, ok := s.drafts[id]
+	return ok
+}
+
+// meta returns styledMeta of post with a mark for an unsent reply to it.
+func (s Screen) meta(post sdk.CommunityPost) string {
+	if !s.hasDraft(post.Id) {
+		return styledMeta(post)
+	}
+
+	return styledMeta(post) + "  " + ui.AccentStyle.Render("draft")
 }
 
 // styledMeta returns the author of post in bold, its tags and a dot when it has a new reply.
@@ -819,7 +844,7 @@ func (s Screen) opened(post sdk.CommunityPost, replies int) string {
 		post.NewUnreadId = nil
 	}
 
-	head := s.faces.Beside(post.Owner, ansi.Truncate(styledMeta(post), width-person.Gutter, "…")+"\n"+ui.MutedStyle.Render(Ago(post.Instant)))
+	head := s.faces.Beside(post.Owner, ansi.Truncate(s.meta(post), width-person.Gutter, "…")+"\n"+ui.MutedStyle.Render(Ago(post.Instant)))
 	view := head + "\n\n" + s.postBody(post, width)
 	if known, more := s.repliesKnown(); known {
 		view += "\n\n" + repliesHeading(post, replies, more, width)
