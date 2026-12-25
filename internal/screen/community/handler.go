@@ -100,8 +100,11 @@ type (
 	detailsMsg struct{ details *sdk.CommunityPostDetails }
 	// restedMsg reports that the cursor of the feed rested on post, so its preview loads
 	restedMsg struct{ post sdk.CommunityPostId }
-	// peekedMsg carries the details of a post for its preview
-	peekedMsg struct{ details *sdk.CommunityPostDetails }
+	// peekedMsg carries the details of post for its preview, or nil when they failed to load
+	peekedMsg struct {
+		post    sdk.CommunityPostId
+		details *sdk.CommunityPostDetails
+	}
 	// repliesMsg carries the next page of replies to post
 	repliesMsg struct {
 		post sdk.CommunityPostId
@@ -187,10 +190,11 @@ type Screen struct {
 	replies     []sdk.CommunityPostReply
 	repliesNext *sdk.CursorId
 
-	// peeked is the post that a wide screen previews beside the feed. peeks caches loaded previews until the feed
-	// reloads. A preview never marks its post read.
-	peeked *sdk.CommunityPostDetails
-	peeks  map[sdk.CommunityPostId]*sdk.CommunityPostDetails
+	// peeked is the post that a wide screen previews beside the feed. peeks caches the threads of the posts around the
+	// cursor until the feed reloads, and peeking holds the ones that are loading. None of this marks a post read.
+	peeked  *sdk.CommunityPostDetails
+	peeks   map[sdk.CommunityPostId]*sdk.CommunityPostDetails
+	peeking map[sdk.CommunityPostId]bool
 
 	// pictures holds post images by URL and display math by mathKey, rendered caches half-block drawings of images by
 	// URL and size.
@@ -297,6 +301,7 @@ func New(service *Service, graphics *ui.Graphics, faces *person.Faces, hideImage
 		mentions:   make(map[string]sdk.UserDetails),
 		drafts:     make(map[sdk.CommunityPostId]sdk.RichDetails),
 		peeks:      make(map[sdk.CommunityPostId]*sdk.CommunityPostDetails),
+		peeking:    make(map[sdk.CommunityPostId]bool),
 		attachDir:  "~/",
 	}
 
@@ -353,9 +358,9 @@ func (s Screen) wide() bool {
 }
 
 // peek previews the selected post of the feed on a wide screen. A post without a cached preview shows alone until the
-// cursor rests on it and its replies load.
+// cursor rests on it and its replies load. A narrow screen shows no preview, but its threads load the same way.
 func (s *Screen) peek() tea.Cmd {
-	if s.mode != modeList || !s.wide() {
+	if s.mode != modeList {
 		return nil
 	}
 
@@ -364,6 +369,10 @@ func (s *Screen) peek() tea.Cmd {
 		s.peeked = nil
 		s.content.thread.Reset()
 		return nil
+	}
+
+	if !s.wide() {
+		return s.rest(post.Id)
 	}
 
 	if s.peeked != nil && s.peeked.Post.Id == post.Id {
@@ -396,18 +405,34 @@ func (s Screen) rest(post sdk.CommunityPostId) tea.Cmd {
 	})
 }
 
+// preload loads the threads of the selected post and of the ones next to it, so they open at once. It runs
+// after the cursor rests, so posts the cursor only passes don't load.
+func (s Screen) preload() tea.Cmd {
+	posts, at := s.listed(), s.content.feed.Cursor()
+	var cmds []tea.Cmd
+	for _, i := range []int{at, at + 1, at - 1} {
+		if i < 0 || i >= len(posts) || unsent(posts[i]) || s.peeks[posts[i].Id] != nil || s.peeking[posts[i].Id] {
+			continue
+		}
+
+		cmds = append(cmds, s.loadPeek(posts[i].Descriptor()))
+	}
+
+	return tea.Batch(cmds...)
+}
+
 // loadPeek loads the details of post for its preview. On failure it only logs the error, and the preview shows the
 // post alone.
 func (s Screen) loadPeek(post sdk.CommunityPostDescriptor) tea.Cmd {
 	user := s.user
+	s.peeking[post.Id] = true
 	return func() tea.Msg {
 		details, err := s.service.details(user, post)
 		if err != nil {
 			slog.Error("failed to preview post", "err", err)
-			return nil
 		}
 
-		return router.TargetMsg{Type: screen.TypeCommunity, Inner: peekedMsg{details: details}}
+		return router.TargetMsg{Type: screen.TypeCommunity, Inner: peekedMsg{post: post.Id, details: details}}
 	}
 }
 
@@ -1199,7 +1224,9 @@ func (s *Screen) leave() tea.Cmd {
 	if len(s.details.Upstream) == 0 {
 		s.details.Post.NewUnreadId = nil
 		s.peeked = &sdk.CommunityPostDetails{Post: s.details.Post, Replies: sdk.Cursor[sdk.CommunityPostReply]{Data: s.replies, NextId: s.repliesNext}}
-		s.peeks[root] = s.peeked
+		if s.loaded {
+			s.peeks[root] = s.peeked
+		}
 	} else {
 		// the thread list holds the reply, so peek has to build the preview again
 		s.peeked = nil
@@ -1460,20 +1487,23 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		return s, peek
 	case restedMsg:
 		// the cursor moved on, or the user opened a post
-		if s.mode != modeList || s.peeked == nil || s.peeked.Post.Id != msg.post || s.user == nil {
+		if post, ok := s.selected(); s.mode != modeList || !ok || post.Id != msg.post || s.user == nil {
 			return s, nil
 		}
 
-		cmds := []tea.Cmd{raw(s.dropPictures()), s.loadPictures()}
-		if _, ok := s.peeks[msg.post]; !ok {
-			cmds = append(cmds, s.loadPeek(s.peeked.Post.Descriptor()))
+		if !s.wide() {
+			return s, s.preload()
 		}
 
-		return s, tea.Batch(cmds...)
+		return s, tea.Batch(raw(s.dropPictures()), s.loadPictures(), s.preload())
 	case peekedMsg:
-		id := msg.details.Post.Id
-		s.peeks[id] = msg.details
-		if s.mode != modeList || s.peeked == nil || s.peeked.Post.Id != id {
+		delete(s.peeking, msg.post)
+		if msg.details == nil || s.user == nil {
+			return s, nil
+		}
+
+		s.peeks[msg.post] = msg.details
+		if s.mode != modeList || s.peeked == nil || s.peeked.Post.Id != msg.post {
 			return s, nil
 		}
 
@@ -1510,7 +1540,16 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			s.stack = append(s.stack, postView{s.details, s.replies, s.repliesNext, cursor, scroll})
 		}
 
-		if s.mode == modeList && msg.From == "" && s.peeked != nil && s.peeked.Post.Id == msg.Post.Id {
+		fromFeed := s.mode == modeList && msg.From == ""
+		if details := s.peeks[msg.Post.Id]; details != nil && fromFeed && !s.wide() {
+			freed := s.dropPictures()
+			s.peeked = details
+			s.openPeeked()
+			s.content.thread.Reset(s.threadItems()...)
+			return s, tea.Batch(raw(freed), s.loadPictures(), s.loadDetails(msg.Post.Descriptor()))
+		}
+
+		if fromFeed && s.wide() && s.peeked != nil && s.peeked.Post.Id == msg.Post.Id {
 			s.openPeeked()
 			return s, tea.Batch(s.loadPictures(), s.loadDetails(msg.Post.Descriptor()))
 		}
