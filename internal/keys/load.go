@@ -210,7 +210,8 @@ func scopes() []scope {
 			c.PreviousSuggestion}},
 		{"forms", true, []*Action{c.Confirm, c.NextField, c.PreviousField, c.Cancel}},
 		{"activity", false, []*Action{Activity.NextUnread, Activity.ReadAll, c.Refresh, c.PaneDown, c.PaneUp}},
-		{"people", false, []*Action{People.Connect, People.Skip, c.Filter, c.Refresh, c.Cancel, c.PaneDown, c.PaneUp}},
+		{"people", false, []*Action{People.Connect, People.Skip, c.Filter, c.Refresh, c.Cancel, c.PaneDown, c.PaneUp,
+			c.Undo}},
 		{"profile", false, []*Action{Profile.Edit, Profile.ToggleEmail, Profile.Logout, c.Cancel}},
 		{"user", false, []*Action{User.Connect, User.Remove, User.OpenSocial, n.Back, c.Cancel}},
 	}

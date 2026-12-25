@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -27,7 +28,27 @@ type (
 	filterMsg      struct{}
 	filterDoneMsg  struct{}
 	clearFilterMsg struct{}
+	undoMsg        struct{}
 )
+
+// Messages of a skip on its way to the server.
+type (
+	// heldMsg reports that the time to undo skip id is over
+	heldMsg struct{ id int }
+	// skippedMsg reports that skip id finished, or failed with err
+	skippedMsg struct {
+		id  int
+		err error
+	}
+)
+
+// skip is a skipped person the server doesn't know about yet. The user can undo it while it is held.
+type skip struct {
+	id    int
+	entry sdk.FeedEntry
+	index int
+	held  bool
+}
 
 // tookMsg reports a finished request for a person. notice says what it did.
 type tookMsg struct{ notice string }
@@ -51,6 +72,9 @@ type Screen struct {
 	faces   *person.Faces
 	user    *sdk.Authorization
 	entries []sdk.FeedEntry
+	// skips holds the skips on their way to the server, oldest first. nextSkip numbers the last one.
+	skips    []skip
+	nextSkip int
 
 	content struct {
 		status *ui.Status
@@ -158,6 +182,10 @@ func (s Screen) actions() []ui.Action {
 		actions = append(actions, screen.PaneActions(s.width)...)
 	}
 
+	if s.undoable() {
+		actions = append(actions, ui.Action{Key: keys.Bind("undo", keys.Common.Undo), Msg: undoMsg{}})
+	}
+
 	actions = append(actions,
 		ui.Action{Key: keys.Bind("filter", keys.Common.Filter), Msg: filterMsg{}},
 		ui.Action{Key: keys.Bind("refresh", keys.Common.Refresh), Msg: refreshMsg{}})
@@ -207,15 +235,23 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		}
 
 		s.content.status.Set("")
-		s.entries = msg.entries
+		// the server still lists people while their skip waits
+		s.entries = slices.DeleteFunc(msg.entries, func(entry sdk.FeedEntry) bool {
+			return slices.ContainsFunc(s.skips, func(skip skip) bool { return skip.entry.Details.Id == entry.Details.Id })
+		})
 		s.content.list.Reset(s.items()...)
 		return s, nil
 	case auth.LogoutMsg:
-		s.user, s.entries = nil, nil
+		var sending tea.Cmd
+		if !msg.Expired {
+			sending = s.flush()
+		}
+
+		s.user, s.entries, s.skips = nil, nil, nil
 		s.content.status.Set("")
 		s.content.filter.Clear()
 		s.content.list.Reset(s.items()...)
-		return s, nil
+		return s, sending
 	case auth.LoginMsg:
 		s.user = msg.User
 		return s, s.load()
@@ -241,18 +277,56 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			notice = "accepted %s"
 		}
 
-		return s.take(s.service.connect, notice)
+		return s.connect(notice)
 	case skipMsg:
-		return s.take(s.service.skip, "skipped %s")
+		earlier := s.flush()
+		entry, index := s.remove()
+		s.nextSkip++
+		id := s.nextSkip
+		s.skips = append(s.skips, skip{id: id, entry: entry, index: index, held: true})
+		return s, tea.Batch(earlier,
+			s.content.status.Notice("skipped "+entry.Details.Nickname.Value()+screen.UndoHint()),
+			tea.Tick(ui.NoticeTime, func(time.Time) tea.Msg {
+				return router.TargetMsg{Type: screen.TypePeople, Inner: heldMsg{id: id}}
+			}))
+	case undoMsg:
+		if !s.undoable() {
+			return s, nil
+		}
+
+		last := s.skips[len(s.skips)-1]
+		s.skips = s.skips[:len(s.skips)-1]
+		s.content.status.Set("")
+		s.putBack(last.entry, last.index)
+		if i := slices.Index(s.listed(), min(last.index, len(s.entries)-1)); i >= 0 {
+			s.content.list.Select(i)
+		}
+
+		return s, nil
+	case heldMsg:
+		return s, s.send(msg.id)
+	case screen.FlushMsg:
+		return s, s.flush()
+	case skippedMsg:
+		// a logout may have dropped it
+		i := slices.IndexFunc(s.skips, func(skip skip) bool { return skip.id == msg.id })
+		if i < 0 {
+			return s, nil
+		}
+
+		done := s.skips[i]
+		s.skips = slices.Delete(s.skips, i, i+1)
+		if msg.err != nil {
+			s.putBack(done.entry, done.index)
+			s.content.status.Set(ui.DangerStyle.Render(screen.ErrorText(msg.err)))
+		}
+
+		return s, tea.Batch(screen.Send(screen.SentMsg{From: screen.TypePeople, Err: msg.err}), checkActivity())
 	case tookMsg:
 		// like the web, check activity, since answering a friend request marks it read
-		return s, tea.Batch(
-			s.content.status.Notice(msg.notice),
-			screen.Send(router.TargetMsg{Type: screen.TypeActivity, Inner: screen.PollMsg{}}),
-		)
+		return s, tea.Batch(s.content.status.Notice(msg.notice), checkActivity())
 	case failedMsg:
-		s.entries = slices.Insert(s.entries, min(msg.index, len(s.entries)), msg.entry)
-		s.content.list.Set(s.items()...)
+		s.putBack(msg.entry, msg.index)
 		s.content.status.Set(ui.DangerStyle.Render(screen.ErrorText(msg.err)))
 		return s, nil
 	}
@@ -276,18 +350,70 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	return s, cmd
 }
 
-// take removes the selected person right away and sends request for them. A failed request brings them back. A
-// finished one shows notice, with their nickname in place of %s.
-func (s Screen) take(request func(*sdk.Authorization, sdk.UserDetails) error, notice string) (screen.Model, tea.Cmd) {
+// checkActivity asks activity to check for news, since answering a friend request marks it read, like on the web.
+func checkActivity() tea.Cmd {
+	return screen.Send(router.TargetMsg{Type: screen.TypeActivity, Inner: screen.PollMsg{}})
+}
+
+// remove takes the selected person off the list and returns them with their place.
+func (s *Screen) remove() (sdk.FeedEntry, int) {
 	index := s.listed()[s.content.list.Cursor()]
 	entry := s.entries[index]
 	s.entries = slices.Delete(s.entries, index, index+1)
 	s.content.list.Set(s.items()...)
+	return entry, index
+}
+
+// putBack returns entry to its place.
+func (s *Screen) putBack(entry sdk.FeedEntry, index int) {
+	s.entries = slices.Insert(s.entries, min(index, len(s.entries)), entry)
+	s.content.list.Set(s.items()...)
+}
+
+// send sends the skip id, unless it was sent or undone already.
+func (s *Screen) send(id int) tea.Cmd {
+	i := slices.IndexFunc(s.skips, func(skip skip) bool { return skip.id == id && skip.held })
+	if i < 0 {
+		return nil
+	}
+
+	s.skips[i].held = false
+	user, details := s.user, s.skips[i].entry.Details
+	return func() tea.Msg {
+		err := s.service.skip(user, details)
+		return router.TargetMsg{Type: screen.TypePeople, Inner: skippedMsg{id: id, err: err}}
+	}
+}
+
+// flush sends the held skips without waiting longer.
+func (s *Screen) flush() tea.Cmd {
+	var cmds []tea.Cmd
+	for _, skip := range s.skips {
+		cmds = append(cmds, s.send(skip.id))
+	}
+
+	return tea.Batch(cmds...)
+}
+
+// Sending reports whether the server doesn't know about a skip yet.
+func (s Screen) Sending() bool {
+	return len(s.skips) > 0
+}
+
+// undoable reports whether the user can take back the last skip.
+func (s Screen) undoable() bool {
+	return len(s.skips) > 0 && s.skips[len(s.skips)-1].held
+}
+
+// connect removes the selected person right away and sends them a friend request, or accepts theirs. A failed request
+// brings them back. A finished one shows notice, with their nickname in place of %s.
+func (s Screen) connect(notice string) (screen.Model, tea.Cmd) {
+	entry, index := s.remove()
 	s.content.status.Set("")
 
 	user := s.user
 	return s, func() tea.Msg {
-		if err := request(user, entry.Details); err != nil {
+		if err := s.service.connect(user, entry.Details); err != nil {
 			return router.TargetMsg{Type: screen.TypePeople, Inner: failedMsg{index: index, entry: entry, err: err}}
 		}
 

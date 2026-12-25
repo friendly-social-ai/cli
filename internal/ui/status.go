@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	// NoticeTime is how long a notice stays in the status. The user can undo a sent post for as long.
+	// NoticeTime is how long a notice stays in the status. The user can undo a skip or a sent post for as long.
 	NoticeTime = 4 * time.Second
 	// busyDelay is how long work goes on before the status shows it, so quick work doesn't flicker
 	busyDelay = 150 * time.Millisecond

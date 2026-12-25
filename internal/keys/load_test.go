@@ -111,6 +111,7 @@ func TestLoadGivesUpNewerDefaults(t *testing.T) {
 		{"post", "[common]\nnext_field = \"ctrl+s\"\n", Community.Post, "alt+enter"},
 		{"pane", "[activity]\nread_all = \"J\"\n", Common.PaneDown, ""},
 		{"pane keeps a key of another screen", "[community]\nnext_reply = \"J\"\n", Common.PaneDown, "J"},
+		{"undo", "[people]\nskip = \"z\"\n", Common.Undo, ""},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
