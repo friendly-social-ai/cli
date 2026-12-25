@@ -1,6 +1,7 @@
 package activity
 
 import (
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -191,6 +192,39 @@ func (s *Screen) notice(unseen bool) tea.Cmd {
 	return nil
 }
 
+// notify sends a notification for the unread activities in fresh, unless the user is looking at the list.
+func (s Screen) notify(fresh []sdk.Activity) tea.Cmd {
+	if s.shown {
+		return nil
+	}
+
+	first, count := "", 0
+	for _, activity := range fresh {
+		who, what := describe(activity)
+		if activity.IsRead || what == "" {
+			continue
+		}
+
+		if count == 0 {
+			first = what
+			if activity.Type != "indirect_replies" {
+				first = who.Nickname.Value() + " " + what
+			}
+		}
+
+		count++
+	}
+
+	switch count {
+	case 0:
+		return nil
+	case 1:
+		return screen.Send(screen.NotifyMsg{Text: first})
+	}
+
+	return screen.Send(screen.NotifyMsg{Text: fmt.Sprintf("%s, and %d more", first, count-1)})
+}
+
 // acknowledge marks the unseen activity as seen. Like a failed read, a failed acknowledge is ignored, and the dot
 // comes back at the next refresh.
 func (s Screen) acknowledge() tea.Cmd {
@@ -294,6 +328,11 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			if !known[activity.Id] {
 				fresh = append(fresh, activity)
 			}
+		}
+
+		// don't count what the user saw on another device
+		if msg.unseen {
+			cmd = tea.Batch(cmd, s.notify(fresh))
 		}
 
 		if len(fresh) == 0 {

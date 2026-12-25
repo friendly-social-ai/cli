@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"unicode"
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/spinner"
@@ -43,6 +44,9 @@ type Wrapper struct {
 	quitting bool
 	// leaving is true while the app waits to quit until everything is sent
 	leaving bool
+	// away is true while the terminal doesn't have the focus, and notify allows desktop notifications then
+	away   bool
+	notify bool
 	// choice is the index of the selected entry while the screen offers a menu
 	choice int
 	// unknown is the last pressed key if it did nothing. The footer names it.
@@ -52,10 +56,12 @@ type Wrapper struct {
 	height int
 }
 
-// NewWrapper creates new Wrapper around router.
-func NewWrapper(model router.Router) Wrapper {
+// NewWrapper creates new Wrapper around router. With notify it sends desktop notifications while the terminal doesn't
+// have the focus.
+func NewWrapper(model router.Router, notify bool) Wrapper {
 	return Wrapper{
-		model: model,
+		model:  model,
+		notify: notify,
 	}
 }
 
@@ -208,6 +214,16 @@ func (w Wrapper) update(msg tea.Msg) (Wrapper, tea.Cmd) {
 		}
 
 		return w, tea.Batch(cmds...)
+	case tea.FocusMsg:
+		w.away = false
+	case tea.BlurMsg:
+		w.away = true
+	case screen.NotifyMsg:
+		if !w.away || !w.notify {
+			return w, nil
+		}
+
+		return w, tea.Raw(notification(msg.Text))
 	case screen.SentMsg:
 		if !w.leaving {
 			return w, nil
@@ -647,6 +663,25 @@ func (w Wrapper) footer() string {
 	return "\n" + ansi.Truncate(" "+hints, w.width, "")
 }
 
+// notification returns the sequence that shows text as a desktop notification. The text holds nicknames, so it loses
+// control characters, which could end the sequence early.
+func notification(text string) string {
+	text = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+
+		return r
+	}, text)
+
+	seq := ansi.Notify("Friendly: " + text)
+	if ui.InTmux() {
+		return ansi.TmuxPassthrough(seq)
+	}
+
+	return seq
+}
+
 func (w Wrapper) View() tea.View {
 	defer logging.Recover()
 	content, cursor := ui.TakeCursor(w.content())
@@ -654,6 +689,7 @@ func (w Wrapper) View() tea.View {
 	view.Cursor = cursor
 	view.AltScreen = true
 	view.MouseMode = tea.MouseModeCellMotion
+	view.ReportFocus = true
 	return view
 }
 

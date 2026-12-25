@@ -21,10 +21,12 @@ type Settings struct {
 	Refresh time.Duration
 	// Indent is how many spaces the composer indents by. Zero takes it from EditorConfig, see Settings.Indentation.
 	Indent int
+	// Notifications allows desktop notifications for new activity while the terminal doesn't have the focus.
+	Notifications bool
 }
 
 // Defaults are the settings without a config file.
-var Defaults = Settings{Images: "auto", Refresh: time.Minute}
+var Defaults = Settings{Images: "auto", Refresh: time.Minute, Notifications: true}
 
 // maxIndent is the widest indent, a limit that catches a typo like 44.
 const maxIndent = 8
@@ -46,9 +48,10 @@ func Load(path string) (Settings, error) {
 	}
 
 	var file struct {
-		Images  string `toml:"images"`
-		Refresh string `toml:"refresh"`
-		Indent  int    `toml:"indent"`
+		Images        string `toml:"images"`
+		Refresh       string `toml:"refresh"`
+		Indent        int    `toml:"indent"`
+		Notifications bool   `toml:"notifications"`
 	}
 
 	meta, err := toml.Decode(string(data), &file)
@@ -92,11 +95,15 @@ func Load(path string) (Settings, error) {
 		settings.Indent = file.Indent
 	}
 
+	if meta.IsDefined("notifications") {
+		settings.Notifications = file.Notifications
+	}
+
 	if problems != nil {
 		return Defaults, fmt.Errorf("config: %s:\n  %s", path, strings.Join(problems, "\n  "))
 	}
 
 	slog.Info("settings", "path", path, "found", true, "images", settings.Images, "refresh", settings.Refresh,
-		"indent", settings.Indent)
+		"indent", settings.Indent, "notifications", settings.Notifications)
 	return settings, nil
 }

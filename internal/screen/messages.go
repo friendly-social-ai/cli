@@ -38,6 +38,9 @@ type SelfMsg struct{ Self *sdk.UserDetails }
 // FlushMsg reaches every screen when the user quits, to save drafts and send now what waits for an undo.
 type FlushMsg struct{}
 
+// NotifyMsg asks for a desktop notification with Text. It shows only while the terminal doesn't have the focus.
+type NotifyMsg struct{ Text string }
+
 // SentMsg reports that something the screen From was sending is on the server, or failed with Err.
 type SentMsg struct {
 	From Type

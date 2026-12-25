@@ -41,6 +41,8 @@ make run
   also takes back a skipped person. If a post fails to send, its text comes back as a draft.
 - Images and avatars render in Ghostty and Kitty, also inside tmux with `allow-passthrough` on. Other terminals show images as colored blocks and avatars as initials.
 - The composer has Vim keys, from [fude](https://github.com/y3owk1n/fude). It opens in insert mode, and `esc` in normal mode closes it. `:w` posts the draft, `:q` closes and keeps it, and `:q!` throws it away.
+- New replies, mentions and friend requests show as desktop notifications while the terminal is in the background.
+  `notifications = false` in [config.toml](docs/config.md) turns them off.
 - The app keeps one draft for a new post and one for each post you reply to, also after you quit.
 - The feed of the last run shows while the new one loads. The app saves it and the drafts in the `friendly` folder of
   your user cache folder. Logging out deletes both.

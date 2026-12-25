@@ -97,7 +97,7 @@ func run() int {
 		user.New(user.NewService(client), faces),
 	}
 
-	wrapper := navigation.NewWrapper(router.NewRouter(screens, faces, settings.Refresh))
+	wrapper := navigation.NewWrapper(router.NewRouter(screens, faces, settings.Refresh), settings.Notifications)
 
 	p = tea.NewProgram(wrapper, options()...)
 	// tmux draws emoji at their grapheme width, which is how lipgloss measures them. It doesn't answer the query for

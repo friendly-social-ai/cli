@@ -41,6 +41,13 @@ func TestLoadTurnsRefreshOff(t *testing.T) {
 	}
 }
 
+func TestLoadTurnsNotificationsOff(t *testing.T) {
+	got, err := loadSettings(t, "notifications = false\n")
+	if err != nil || got.Notifications {
+		t.Errorf("Load() = %+v, %v, want notifications off", got, err)
+	}
+}
+
 func TestLoadRejectsMistakes(t *testing.T) {
 	_, err := loadSettings(t, "images = \"sixel\"\nrefresh = \"5\"\nindent = 9\ntheme = \"dark\"\n")
 	if err == nil {

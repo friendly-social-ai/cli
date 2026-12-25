@@ -35,6 +35,8 @@ type Router struct {
 	faces   *person.Faces
 	// refresh is the time between screen.PollMsg, zero for none
 	refresh time.Duration
+	// away is true while the terminal doesn't have the focus. A terminal that doesn't report its focus counts as focused.
+	away bool
 
 	// spinner animates a busy status of the current screen, and spinning tells that its frames are ticking
 	spinner  spinner.Model
@@ -168,6 +170,16 @@ func (r Router) update(msg tea.Msg) (Router, tea.Cmd) {
 	case screen.PollMsg:
 		r, cmd := r.broadcast(msg)
 		return r, tea.Batch(cmd, r.poll())
+	case tea.BlurMsg:
+		r.away = true
+		return r.look(screen.HiddenMsg{})
+	case tea.FocusMsg:
+		if !r.away {
+			return r, nil
+		}
+
+		r.away = false
+		return r.look(screen.ShownMsg{})
 	case person.WantedMsg:
 		return r, tea.Batch(r.faces.Load(), r.faces.Wait())
 	case person.LoadedMsg:
@@ -294,6 +306,16 @@ func (r Router) show(next screen.Type) (Router, tea.Cmd) {
 
 	r, shown := r.target(next, screen.ShownMsg{})
 	return r, tea.Batch(hidden, shown)
+}
+
+// look tells activity whether the user can see it when the terminal gets or loses the focus, so that new activity
+// counts as seen only when it was.
+func (r Router) look(msg tea.Msg) (Router, tea.Cmd) {
+	if r.current != screen.TypeActivity {
+		return r, nil
+	}
+
+	return r.target(r.current, msg)
 }
 
 // OnTab reports whether tabs show and digit keys switch them, which is on a tab and on a user profile.
