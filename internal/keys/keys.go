@@ -102,18 +102,19 @@ func Label(a, b *Action, sep string) string {
 // screens decide where back goes.
 func Handled() []*Action {
 	n := Navigation
-	return append([]*Action{n.Quit, n.Help, n.Open, n.Down, n.Up, n.First, n.Last, n.HalfPageDown, n.HalfPageUp},
+	return append([]*Action{n.Quit, n.Help, n.Palette, n.Open, n.Down, n.Up, n.First, n.Last, n.HalfPageDown, n.HalfPageUp},
 		n.Tabs...)
 }
 
 // Navigation holds keys that navigation handles on every screen.
 var Navigation = struct {
-	Quit, Help, Open, Back, Down, Up, First, Last, HalfPageDown, HalfPageUp *Action
+	Quit, Help, Palette, Open, Back, Down, Up, First, Last, HalfPageDown, HalfPageUp *Action
 	// Tabs switch to the router's tabs, in order
 	Tabs []*Action
 }{
 	Quit:         define("navigation", "quit", "q"),
 	Help:         define("navigation", "help", "?"),
+	Palette:      define("navigation", "palette", ":", "ctrl+k"),
 	Open:         define("navigation", "open", "l", "enter", "right"),
 	Back:         define("navigation", "back", "h", "left"),
 	Down:         define("navigation", "down", "j", "down", "ctrl+n"),

@@ -5,6 +5,7 @@
 [navigation]
 quit                = "q"
 help                = "?"
+palette             = [":", "ctrl+k"]
 open                = ["l", "enter", "right"]
 back                = ["h", "left"]
 down                = ["j", "down", "ctrl+n"]

@@ -34,6 +34,8 @@ type Wrapper struct {
 	// closes it and works as usual. helpOffset is the first help line shown when the lines don't fit.
 	help       bool
 	helpOffset int
+	// palette is the open search of actions, nil while closed
+	palette *palette
 	// pending holds the keys of a sequence so far, joined by spaces, while it waits for the next key. A key that doesn't
 	// continue it, or mouse input, cancels it.
 	pending string
@@ -129,6 +131,12 @@ func (w Wrapper) update(msg tea.Msg) (Wrapper, tea.Cmd) {
 			}
 		case tea.MouseMsg:
 			return w, nil
+		}
+	}
+
+	if w.palette != nil {
+		if w, cmd, ok := w.updatePalette(msg); ok {
+			return w, cmd
 		}
 	}
 
@@ -287,6 +295,8 @@ func (w Wrapper) press(k string) (Wrapper, tea.Cmd) {
 	case keys.Navigation.Help.Matches(k):
 		w.help, w.helpOffset = true, 0
 		return w, nil
+	case keys.Navigation.Palette.Matches(k):
+		return w.openPalette()
 	case keys.Navigation.Open.Matches(k):
 		return w, screen.Send(ui.InteractMsg{})
 	case keys.Navigation.Down.Matches(k):
@@ -357,7 +367,8 @@ func (w Wrapper) keys() []key.Binding {
 func (w Wrapper) navigationKeys() []key.Binding {
 	n := keys.Navigation
 	bindings := []key.Binding{keys.Bind("quit", n.Quit), keys.Bind("help", n.Help),
-		keys.Bind("open", n.Open), keys.Bind("down", n.Down), keys.Bind("up", n.Up), keys.Bind("first item", n.First),
+		keys.Bind("all actions", n.Palette), keys.Bind("open", n.Open),
+		keys.Bind("down", n.Down), keys.Bind("up", n.Up), keys.Bind("first item", n.First),
 		keys.Bind("last item", n.Last), keys.Bind("half page down", n.HalfPageDown),
 		keys.Bind("half page up", n.HalfPageUp)}
 	if w.model.OnTab() {
@@ -431,7 +442,7 @@ func renderKeys(bindings []key.Binding, width, limit int) string {
 // keySeparator goes between key hints.
 const keySeparator = "   "
 
-// hintLimit is the most screen actions the footer names. The help lists them all.
+// hintLimit is the most screen actions the footer names. The palette and the help list them all.
 const hintLimit = 5
 
 // helpKeys returns the sections of the help panel: keys of the current screen, moves, and keys of the app.
@@ -442,7 +453,7 @@ func (w Wrapper) helpKeys() []helpSection {
 		app = append(app, keys.Hint("switch tabs, press again for the first view", tabs[0].Key()+"-"+tabs[len(tabs)-1].Key()))
 	}
 
-	app = append(app, keys.Bind("quit", keys.Navigation.Quit))
+	app = append(app, keys.Bind("search all actions", keys.Navigation.Palette), keys.Bind("quit", keys.Navigation.Quit))
 
 	// navigation handles the moves itself, so these bindings only label keys in the panel
 	return []helpSection{
@@ -564,8 +575,8 @@ func (w Wrapper) footer() string {
 	switch {
 	case w.help:
 		hints = renderKeys([]key.Binding{keys.Hint("close", keys.Navigation.Help.Key()+" / "+keys.Common.Cancel.Key())}, room, 1)
-	case w.question() != "":
-		// the question shows its own keys
+	case w.palette != nil, w.question() != "":
+		// the palette and the question show their own keys
 	case w.pending != "":
 		// a pending sequence has no timeout, as in vim, so the footer shows what completes it
 		pending := ui.AccentStyle.Render(w.pending) + ui.MutedStyle.Render(" pending") + keySeparator
@@ -581,8 +592,8 @@ func (w Wrapper) footer() string {
 
 		hints = renderKeys(bindings, room, -1)
 	default:
-		// the way to every other key stays visible when the hints don't all fit
-		tail := renderKeys([]key.Binding{keys.Bind("help", keys.Navigation.Help)}, room, 1)
+		// the way to every other action stays visible when the hints don't all fit
+		tail := renderKeys([]key.Binding{keys.Bind("all", keys.Navigation.Palette), keys.Bind("help", keys.Navigation.Help)}, room, 2)
 		if w.unknown != "" {
 			hints = ansi.Truncate(w.unknown+ui.MutedStyle.Render(" does nothing here"), max(room-lipgloss.Width(tail)-lipgloss.Width(keySeparator), 0), "…")
 		} else {
@@ -629,7 +640,10 @@ func (w Wrapper) content() string {
 	}
 
 	content = ui.Clip(ui.SplitConjuncts(content), w.width, height)
-	if w.question() != "" {
+	switch {
+	case w.palette != nil:
+		content = w.float(content, w.paletteView(), paletteTop)
+	case w.question() != "":
 		box := w.questionView()
 		if w.choosing() {
 			box = w.menuView()

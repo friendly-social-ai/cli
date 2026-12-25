@@ -48,3 +48,10 @@ type OpenUserMsg struct {
 	Person sdk.UserDetails
 	From   Type
 }
+
+// Entry is a place or a person that the palette opens from any screen. Note tells what it is. Open returns the command
+// that opens it, given the current screen to return to.
+type Entry struct {
+	Title, Note string
+	Open        func(from Type) tea.Cmd
+}

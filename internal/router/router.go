@@ -323,6 +323,36 @@ func (r Router) Harmless() bool {
 	return ok && holder.Harmless()
 }
 
+// Entries returns what the palette offers besides the keys of the current screen: the tabs, and the entries of every
+// screen with an Entries method.
+func (r Router) Entries() []screen.Entry {
+	if !r.OnTab() {
+		return nil
+	}
+
+	var entries []screen.Entry
+	for _, tab := range tabs {
+		if tab.screen != r.current {
+			entries = append(entries, screen.Entry{Title: "go to " + strings.ToLower(tab.title), Note: "tab", Open: func(screen.Type) tea.Cmd {
+				return screen.Send(screen.ChangeMsg{NewType: tab.screen})
+			}})
+		}
+	}
+
+	for _, tab := range tabs {
+		if holder, ok := r.screens[tab.screen].(interface{ Entries() []screen.Entry }); ok {
+			entries = append(entries, holder.Entries()...)
+		}
+	}
+
+	return entries
+}
+
+// Current returns the type of the current screen.
+func (r Router) Current() screen.Type {
+	return r.current
+}
+
 // brand starts the title line, and tabSeparator goes between its parts.
 const (
 	brand        = "friendly"

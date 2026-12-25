@@ -99,6 +99,28 @@ func TestLoadUnbindsScreenAction(t *testing.T) {
 	}
 }
 
+func TestLoadGivesUpNewerDefaults(t *testing.T) {
+	tests := []struct {
+		name, content string
+		action        *Action
+		want          string
+	}{
+		{"palette", "[community]\nreply = \":\"\n", Navigation.Palette, "ctrl+k"},
+		{"both palette keys", "[community]\nreply = \":\"\nedit = \"ctrl+k\"\n", Navigation.Palette, ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if err := load(t, test.content); err != nil {
+				t.Fatalf("Load() = %v, want nil", err)
+			}
+
+			if got := test.action.Key(); got != test.want {
+				t.Errorf("Key() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
 func TestLoadSharesStartOfSequences(t *testing.T) {
 	if err := load(t, "[navigation]\nlast = \"g t\"\n\n[community]\nroot = \"g r\"\n"); err != nil {
 		t.Fatalf("Load() = %v, want nil", err)

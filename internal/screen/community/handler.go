@@ -39,26 +39,28 @@ type OpenMsg struct {
 
 // Messages produced by key actions of the screen.
 type (
-	attachMsg          struct{}
-	pickMsg            struct{}
-	cancelPickMsg      struct{}
-	openLinkMsg        struct{ url string }
-	openImageMsg       struct{ url string }
-	attachDoneMsg      struct{}
-	cancelAttachMsg    struct{}
-	completePathMsg    struct{}
-	pasteImageMsg      struct{}
-	cancelDeleteMsg    struct{}
-	submitMsg          struct{}
-	cancelThreadMsg    struct{}
-	refreshMsg         struct{}
-	moreMsg            struct{}
-	backMsg            struct{}
-	rootMsg            struct{}
-	editMsg            struct{}
-	deleteMsg          struct{}
-	shareMsg           struct{}
-	composeMsg         struct{}
+	attachMsg       struct{}
+	pickMsg         struct{}
+	cancelPickMsg   struct{}
+	openLinkMsg     struct{ url string }
+	openImageMsg    struct{ url string }
+	attachDoneMsg   struct{}
+	cancelAttachMsg struct{}
+	completePathMsg struct{}
+	pasteImageMsg   struct{}
+	cancelDeleteMsg struct{}
+	submitMsg       struct{}
+	cancelThreadMsg struct{}
+	refreshMsg      struct{}
+	moreMsg         struct{}
+	backMsg         struct{}
+	rootMsg         struct{}
+	editMsg         struct{}
+	deleteMsg       struct{}
+	shareMsg        struct{}
+	composeMsg      struct{}
+	// newPostMsg opens the composer for a new post from any state
+	newPostMsg         struct{}
 	closeMsg           struct{}
 	previewMsg         struct{}
 	menuMsg            struct{}
@@ -1408,6 +1410,13 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		}
 
 		return s, s.openComposer()
+	case newPostMsg:
+		var left tea.Cmd
+		if s.mode == modePost {
+			left = s.leave()
+		}
+
+		return s, tea.Batch(left, s.openComposer())
 	case copyMsg:
 		return s, tea.Batch(tea.SetClipboard(msg.text), s.content.status.Notice("copied "+msg.what))
 	case authorMsg:

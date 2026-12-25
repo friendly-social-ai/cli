@@ -14,6 +14,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"git.getfriend.ly/ai/cli/internal/keys"
 	"git.getfriend.ly/ai/cli/internal/person"
+	"git.getfriend.ly/ai/cli/internal/router"
 	"git.getfriend.ly/ai/cli/internal/screen"
 	"git.getfriend.ly/ai/cli/internal/ui"
 	sdk "git.getfriend.ly/ai/golang-sdk"
@@ -358,6 +359,15 @@ func (s Screen) Question() string {
 	}
 
 	return ""
+}
+
+// Entries returns what the palette opens from any screen.
+func (s Screen) Entries() []screen.Entry {
+	return []screen.Entry{{Title: "new post", Note: keys.Community.NewPost.Key(), Open: func(screen.Type) tea.Cmd {
+		return tea.Sequence(
+			screen.Send(screen.ChangeMsg{NewType: screen.TypeCommunity}),
+			screen.Send(router.TargetMsg{Type: screen.TypeCommunity, Inner: newPostMsg{}}))
+	}}}
 }
 
 // Reselect describes what picking the community tab again does, for the router to show with the tab key. It is

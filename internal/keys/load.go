@@ -59,6 +59,29 @@ func Load(path string) error {
 		}
 	}
 
+	// a key that the keymap lists wins over these newer default keys
+	listed := len(chosen)
+	user := maps.Clone(chosen)
+	for a, added := range map[*Action][]string{
+		Navigation.Palette: {":", "ctrl+k"},
+	} {
+		if _, ok := user[a]; ok {
+			continue
+		}
+
+		var used []string
+		for other, keys := range user {
+			if together(a, other) {
+				used = append(used, keys...)
+			}
+		}
+
+		chosen[a] = slices.DeleteFunc(slices.Clone(a.keys), func(own string) bool {
+			return slices.Contains(added, own) &&
+				slices.ContainsFunc(used, func(k string) bool { return k == own || strings.HasPrefix(k, own+" ") })
+		})
+	}
+
 	keysOf := func(a *Action) []string {
 		if keys, ok := chosen[a]; ok {
 			return keys
@@ -76,7 +99,7 @@ func Load(path string) error {
 		a.keys = keys
 	}
 
-	slog.Info("keymap", "path", path, "found", true, "listed", len(chosen))
+	slog.Info("keymap", "path", path, "found", true, "listed", listed)
 	return nil
 }
 
@@ -191,6 +214,23 @@ func scopes() []scope {
 	}
 }
 
+// offered returns the actions of s with the navigation ones, which work on every screen that isn't typing.
+func (s scope) offered() []*Action {
+	if s.typing || s.name == "navigation" {
+		return s.actions
+	}
+
+	return append(slices.Clone(Handled()), s.actions...)
+}
+
+// together reports whether some scope offers both a and b.
+func together(a, b *Action) bool {
+	return slices.ContainsFunc(scopes(), func(s scope) bool {
+		offered := s.offered()
+		return slices.Contains(offered, a) && slices.Contains(offered, b)
+	})
+}
+
 // check returns the problems of the keys keysOf gives every action: a key bound twice in a scope, a key of a screen
 // that navigation takes first, a key that never fires because a longer key starts with it, and a key of a typing
 // scope that types text or is a sequence.
@@ -198,19 +238,13 @@ func check(keysOf func(*Action) []string) []string {
 	nav := Handled()
 	var problems []string
 	for _, s := range scopes() {
-		// navigation handles its keys on every screen that isn't typing, so they count there too. Problems among
-		// navigation keys show only in the navigation scope.
-		actions := s.actions
-		if !s.typing && s.name != "navigation" {
-			actions = append(slices.Clone(nav), actions...)
-		}
-
+		// problems among navigation keys show only in the navigation scope
 		inNav := func(a *Action) bool {
 			return s.name != "navigation" && slices.Contains(nav, a)
 		}
 
 		owners := make(map[string]*Action)
-		for _, a := range actions {
+		for _, a := range s.offered() {
 			for _, k := range keysOf(a) {
 				switch {
 				case s.typing && strings.Contains(k, " "):

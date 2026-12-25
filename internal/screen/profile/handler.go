@@ -795,6 +795,20 @@ func (s Screen) friendItems() []ui.Component {
 	return items
 }
 
+// Entries returns the friends for the palette to open.
+func (s Screen) Entries() []screen.Entry {
+	entries := make([]screen.Entry, len(s.friends))
+	for i, friend := range s.friends {
+		entries[i] = screen.Entry{Title: friend.Nickname.Value(), Note: "friend", Open: func(from screen.Type) tea.Cmd {
+			return tea.Sequence(
+				screen.Send(router.TargetMsg{Type: screen.TypeUser, Inner: screen.OpenUserMsg{Person: friend, From: from}}),
+				screen.Send(screen.ChangeMsg{NewType: screen.TypeUser}))
+		}}
+	}
+
+	return entries
+}
+
 // listed returns indexes of friends whose nickname matches the filter. The list shows only nicknames, so only
 // nicknames match.
 func (s Screen) listed() []int {
