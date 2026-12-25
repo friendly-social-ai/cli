@@ -3,9 +3,9 @@ package auth
 import (
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"charm.land/bubbles/v2/key"
-	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"git.getfriend.ly/ai/cli/internal/keys"
 	"git.getfriend.ly/ai/cli/internal/router"
@@ -55,22 +55,16 @@ type Screen struct {
 	height int
 }
 
-func field(label string, limit int) *ui.Field {
-	field := textinput.New()
-	field.Placeholder = label
-	field.CharLimit = limit
-	field.Prompt = ""
-	return ui.NewField(field)
-}
-
 // New creates new Screen from Service.
 func New(service *Service) Screen {
 	result := Screen{
 		service: service,
 	}
 
-	result.content.field.email = field("E-mail", 2048)
-	result.content.field.code = field("Code", 8)
+	result.content.field.email = ui.FormField("email", 2048)
+	result.content.field.email.Raw().Placeholder = "you@example.com"
+	result.content.field.code = ui.FormField("code", 8)
+	result.content.field.code.Raw().Placeholder = "8 digits from the email"
 
 	result.content.fields = []*ui.Field{
 		result.content.field.email,
@@ -116,7 +110,7 @@ func (s Screen) actions() []ui.Action {
 
 	next := ui.Action{Key: keys.Bind("send code", keys.Common.Confirm), Msg: nextMsg{}}
 	if s.content.list.Cursor() == 1 {
-		next = ui.Action{Key: keys.Bind("confirm", keys.Common.Confirm), Msg: nextMsg{}}
+		next = ui.Action{Key: keys.Bind("log in", keys.Common.Confirm), Msg: nextMsg{}}
 	}
 
 	return []ui.Action{
@@ -137,7 +131,7 @@ func (s Screen) Keys() []key.Binding {
 }
 
 func (s Screen) send() tea.Cmd {
-	email := s.content.field.email.Value()
+	email := s.email()
 	s.content.status.Busy("sending code")
 	return func() tea.Msg {
 		if err := s.service.send(email); err != nil {
@@ -149,9 +143,14 @@ func (s Screen) send() tea.Cmd {
 	}
 }
 
+// email returns the typed email.
+func (s Screen) email() string {
+	return strings.TrimSpace(s.content.field.email.Value())
+}
+
 func (s Screen) confirm() tea.Cmd {
-	email, code := s.content.field.email.Value(), s.content.field.code.Value()
-	s.content.status.Busy("authenticating")
+	email, code := s.email(), s.content.field.code.Value()
+	s.content.status.Busy("logging in")
 	return func() tea.Msg {
 		user, err := s.service.confirm(email, code)
 		if err != nil {
@@ -188,7 +187,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.height = msg.Height
 	case LogoutMsg:
 		for _, field := range s.content.fields {
-			field.Raw().SetValue("")
+			field.Set("")
 		}
 
 		s.content.status.Set("")
@@ -233,9 +232,6 @@ func (s Screen) Status() *ui.Status {
 }
 
 func (s Screen) View() string {
-	for _, field := range s.content.fields {
-		field.Raw().SetWidth(s.width - 10)
-	}
-
-	return s.content.list.View()
+	ui.FitFields(s.content.fields, s.width)
+	return ui.Form(s.width, s.height, "log in", "enter your email and we send you a code", s.content.list)
 }

@@ -68,7 +68,8 @@ func (f *Filter) Update(msg tea.Msg) (bool, tea.Cmd) {
 func (f *Filter) View(width int) string {
 	switch {
 	case f.typing:
-		f.field.Raw().SetWidth(width - 6)
+		// the border, the padding, the prompt and the cursor take 7 columns
+		f.field.Raw().SetWidth(width - 7)
 		return f.field.View()
 	case f.Query() != "":
 		return MutedStyle.Render("/ " + f.Query())

@@ -140,14 +140,6 @@ func Empty(width, height int, title, k, desc string) string {
 		lipgloss.JoinVertical(lipgloss.Center, BoldStyle.Render(title), "", hint))
 }
 
-func inputView(view string, focused bool) string {
-	if focused {
-		return inputFocusedStyle.Render(view)
-	}
-
-	return inputStyle.Render(view)
-}
-
 // Box frames body in a rounded border of color c, with title set into the top border.
 func Box(title, body string, c color.Color) string {
 	border := lipgloss.NewStyle().Foreground(c)

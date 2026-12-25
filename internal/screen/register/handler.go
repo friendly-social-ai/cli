@@ -2,7 +2,6 @@ package register
 
 import (
 	"charm.land/bubbles/v2/key"
-	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"git.getfriend.ly/ai/cli/internal/keys"
 	"git.getfriend.ly/ai/cli/internal/router"
@@ -22,7 +21,7 @@ type (
 // Screen is a model of registration screen.
 type Screen struct {
 	service *Service
-	// submitting locks the form until registration ends
+	// submitting locks the form until its request ends
 	submitting bool
 
 	content struct {
@@ -42,24 +41,18 @@ type Screen struct {
 	height int
 }
 
-func field(label string, limit int) *ui.Field {
-	field := textinput.New()
-	field.Placeholder = label
-	field.CharLimit = limit
-	field.Prompt = ""
-	return ui.NewField(field)
-}
-
 // New creates new Screen from Service.
 func New(service *Service) Screen {
 	result := Screen{
 		service: service,
 	}
 
-	result.content.field.nickname = field("Nickname", 256)
-	result.content.field.description = field("Description", 10240)
-	result.content.field.interests = field("Interests (optional)", 0)
-	result.content.field.social = field("Social Link (optional)", 1024)
+	result.content.field.nickname = ui.FormField("nickname", 256)
+	result.content.field.description = ui.FormField("about you", 10240)
+	result.content.field.interests = ui.FormField("interests, separated by commas (optional)", 0)
+	result.content.field.social = ui.FormField("social link (optional)", 1024)
+
+	result.content.field.interests.Raw().Placeholder = "go, climbing, coffee"
 
 	result.content.fields = []*ui.Field{
 		result.content.field.nickname,
@@ -95,7 +88,7 @@ func (s Screen) actions() []ui.Action {
 
 	next := ui.Action{Key: keys.Bind("next", keys.Common.Confirm), Msg: nextMsg{}}
 	if s.content.list.Cursor() == len(s.content.fields)-1 {
-		next = ui.Action{Key: keys.Bind("submit", keys.Common.Confirm), Msg: nextMsg{}}
+		next = ui.Action{Key: keys.Bind("create account", keys.Common.Confirm), Msg: nextMsg{}}
 	}
 
 	return []ui.Action{
@@ -121,7 +114,7 @@ func (s Screen) submit() tea.Cmd {
 	interests := s.content.field.interests.Value()
 	social := s.content.field.social.Value()
 
-	s.content.status.Busy("authenticating")
+	s.content.status.Busy("creating your account")
 	return func() tea.Msg {
 		user, err := s.service.register(nickname, description, interests, social)
 		if err != nil {
@@ -130,6 +123,17 @@ func (s Screen) submit() tea.Cmd {
 
 		return router.BroadcastMsg{Inner: auth.LoginMsg{User: user}}
 	}
+}
+
+// reset clears the form.
+func (s *Screen) reset() {
+	for _, field := range s.content.fields {
+		field.Set("")
+	}
+
+	s.submitting = false
+	s.content.list.Select(0)
+	s.content.status.Set("")
 }
 
 func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
@@ -152,17 +156,11 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.width = msg.Width
 		s.height = msg.Height
 	case auth.LogoutMsg:
-		for _, field := range s.content.fields {
-			field.Raw().SetValue("")
-		}
-
-		s.content.status.Set("")
+		s.reset()
 		return s, nil
 	case auth.LoginMsg:
-		s.submitting = false
-		return s, func() tea.Msg {
-			return screen.ChangeMsg{NewType: screen.TypeCommunity}
-		}
+		s.reset()
+		return s, screen.Send(screen.ChangeMsg{NewType: screen.TypeCommunity})
 	case screen.ErrorMsg:
 		s.submitting = false
 		s.content.status.Set(ui.DangerStyle.Render(screen.ErrorText(msg.Value)))
@@ -188,9 +186,6 @@ func (s Screen) Status() *ui.Status {
 }
 
 func (s Screen) View() string {
-	for _, field := range s.content.fields {
-		field.Raw().SetWidth(s.width - 10)
-	}
-
-	return s.content.list.View()
+	ui.FitFields(s.content.fields, s.width)
+	return ui.Form(s.width, s.height, "create an account", "link an email later, so you can log back in", s.content.list)
 }

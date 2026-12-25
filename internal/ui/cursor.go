@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -18,6 +19,18 @@ const (
 // cursorMark returns the mark an Editor leaves where the terminal cursor goes.
 func cursorMark(shape tea.CursorShape) string {
 	return markStart + strconv.Itoa(int(shape)) + markEnd
+}
+
+// InputView renders input with the mark of a bar cursor, as an Editor has while it inserts. The input must not draw its
+// own cursor.
+func InputView(input textinput.Model) string {
+	view, cursor := input.View(), input.Cursor()
+	if cursor == nil {
+		return view
+	}
+
+	x := cursor.X
+	return ansi.Truncate(view, x, "") + cursorMark(tea.CursorBar) + ansi.TruncateLeft(view, x, "")
 }
 
 // TakeCursor removes the cursor mark from frame and returns a terminal cursor at the mark's cell, or nil when frame has

@@ -15,6 +15,7 @@ type Screen struct {
 	// checked tells that the saved login was checked. The menu stays empty until then.
 	checked bool
 	width   int
+	height  int
 
 	content struct {
 		list *ui.List
@@ -26,10 +27,10 @@ func New() Screen {
 	result := Screen{}
 
 	result.content.list = ui.NewList(
-		ui.NewButton("Login", func() tea.Msg {
+		ui.NewButton("log in", func() tea.Msg {
 			return screen.ChangeMsg{NewType: screen.TypeAuth}
 		}),
-		ui.NewButton("Register", func() tea.Msg {
+		ui.NewButton("create an account", func() tea.Msg {
 			return screen.ChangeMsg{NewType: screen.TypeRegister}
 		}))
 
@@ -57,7 +58,7 @@ func (s Screen) Init() tea.Cmd {
 func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		s.width = msg.Width
+		s.width, s.height = msg.Width, msg.Height
 		return s, nil
 	case auth.LoginMsg, auth.LogoutMsg:
 		s.checked = true
@@ -78,6 +79,6 @@ func (s Screen) View() string {
 		return ""
 	}
 
-	s.content.list.SetWidth(s.width)
-	return s.content.list.View()
+	s.content.list.SetWidth(min(s.width-4, ui.FormWidth))
+	return ui.Form(s.width, s.height, "welcome to friendly", "a small network for you and your friends", s.content.list)
 }
