@@ -18,7 +18,12 @@ This puts `friendly` in `$GOBIN`, or in `$(go env GOPATH)/bin` when that isn't s
 
 ### Update
 
-Run the same command again.
+Run the same command again. Go's module proxy can take about 30 minutes to notice a new commit. To get it right away,
+skip the proxy for this host:
+
+```bash
+GONOPROXY=git.getfriend.ly go install git.getfriend.ly/ai/cli/cmd/friendly@main
+```
 
 ### Uninstall
 
