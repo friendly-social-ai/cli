@@ -7,25 +7,27 @@ This is a fork of the [official CLI](https://git.getfriend.ly/cli). It runs on t
 
 ## Installation
 
-There's no official release for this project, so Go builds it from source:
+There's no official release for this project, so Go builds it from source. You need Go and Git:
 
 ```bash
+GONOPROXY=git.getfriend.ly go install git.getfriend.ly/ai/cli/cmd/friendly@main
+```
+
+In PowerShell:
+
+```powershell
+$env:GONOPROXY = "git.getfriend.ly"
 go install git.getfriend.ly/ai/cli/cmd/friendly@main
 ```
+
+`GONOPROXY` skips Go's module proxy for this host, which can serve an old commit for `main`.
 
 This puts `friendly` in `$GOBIN`, or in `$(go env GOPATH)/bin` when that isn't set. Make sure the folder is in your
 `PATH`. Go 1.21 or later downloads the Go version the project needs by itself.
 
 ### Update
 
-Run the same command again. Go's module proxy can take about 30 minutes to notice a new commit. To get it right away,
-skip the proxy for this host:
-
-```bash
-GONOPROXY=git.getfriend.ly go install git.getfriend.ly/ai/cli/cmd/friendly@main
-```
-
-`friendly --version` prints the version you have, which ends with the commit.
+Run the same command again. `friendly --version` prints the version you have, which ends with the commit.
 
 ### Uninstall
 
