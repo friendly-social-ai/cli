@@ -67,13 +67,18 @@ func TestDroppedAndCompletions(t *testing.T) {
 		}
 	}
 
-	on(t, false)
 	want := []string{dir + `/my\ cat.png`, dir + "/dog.png"}
+	typed := dir + `/my\ c`
+	if windows {
+		want = []string{`"` + dir + `\my cat.png"`, dir + `\dog.png`}
+		typed = dir + `\my c`
+	}
+
 	if got := Dropped(want[0] + " " + want[1]); !slices.Equal(got, want) {
 		t.Errorf("Dropped() = %q, want %q", got, want)
 	}
 
-	if got := Completions(dir + `/my\ c`); !slices.Equal(got, []string{"my cat.png"}) {
+	if got := Completions(typed); !slices.Equal(got, []string{"my cat.png"}) {
 		t.Errorf("Completions() = %q, want the cat", got)
 	}
 }
