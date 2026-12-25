@@ -10,6 +10,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"git.getfriend.ly/ai/cli/internal/invite"
 	"git.getfriend.ly/ai/cli/internal/keys"
 	"git.getfriend.ly/ai/cli/internal/router"
 	"git.getfriend.ly/ai/cli/internal/screen"
@@ -84,7 +85,7 @@ type (
 	// lookedUpMsg carries the owner of the invite that user submitted, or the error of looking it up
 	lookedUpMsg struct {
 		user    *sdk.Authorization
-		inviter inviter
+		inviter *invite.Invite
 		err     error
 	}
 	// submittedMsg carries the result of submitting the field for prompt as user. err is nil on success, and self is
@@ -102,12 +103,6 @@ type (
 		err  error
 	}
 )
-
-// inviter is the owner of a submitted invite and its token, shown so the user confirms before adding them.
-type inviter struct {
-	token sdk.FriendToken
-	owner *sdk.FriendTokenOwner
-}
 
 // prompt is what the field under the profile asks for.
 type prompt int
@@ -150,7 +145,7 @@ type Screen struct {
 	sending       bool
 	confirmUnlink bool
 	// inviter waits for the user to confirm adding them, nil otherwise
-	inviter *inviter
+	inviter *invite.Invite
 
 	content struct {
 		status *ui.Status
@@ -479,8 +474,8 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		// an invite shows its owner first, and confirming that adds them
 		if p == promptInvite {
 			return s, func() tea.Msg {
-				token, owner, err := s.service.lookup(value)
-				return router.TargetMsg{Type: screen.TypeProfile, Inner: lookedUpMsg{user: current, inviter: inviter{token: token, owner: owner}, err: err}}
+				inviter, err := invite.Lookup(s.service.client, value)
+				return router.TargetMsg{Type: screen.TypeProfile, Inner: lookedUpMsg{user: current, inviter: inviter, err: err}}
 			}
 		}
 
@@ -510,15 +505,15 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		}
 
 		s.stopPrompt()
-		s.inviter = &msg.inviter
+		s.inviter = msg.inviter
 		s.content.status.Set("")
 		return s, nil
 	case confirmAddMsg:
 		s.sending = true
 		s.content.status.Busy("adding friend")
-		current, token := s.user, s.inviter.token
+		current, inviter := s.user, s.inviter
 		return s, func() tea.Msg {
-			return router.TargetMsg{Type: screen.TypeProfile, Inner: submittedMsg{user: current, prompt: promptInvite, err: s.service.add(current, token)}}
+			return router.TargetMsg{Type: screen.TypeProfile, Inner: submittedMsg{user: current, prompt: promptInvite, err: inviter.Accept(s.service.client, current)}}
 		}
 	case cancelAddMsg:
 		s.inviter = nil
@@ -892,20 +887,6 @@ func (s Screen) profile() string {
 		"invite link", invite))
 }
 
-// inviterView renders the owner of the submitted invite with a question to add them.
-func (s Screen) inviterView() string {
-	owner := s.inviter.owner
-	interests := make([]string, len(owner.Interests.Value()))
-	for i, interest := range owner.Interests.Value() {
-		interests[i] = interest.Value()
-	}
-
-	return lipgloss.NewStyle().Width(max(s.width, 20)).Render("Add " + ui.BoldStyle.Render(owner.Nickname.Value()) +
-		" as a friend? Press " + keys.Profile.AddFriend.Key() + " again to add.\n" + ui.Fields(
-		"description", ui.Emojize(owner.Description.Value()),
-		"interests", strings.Join(interests, ", ")))
-}
-
 // Unsaved reports whether the profile is being edited.
 func (s Screen) Unsaved() bool {
 	return s.editing
@@ -963,7 +944,7 @@ func (s Screen) View() string {
 	}
 
 	if s.inviter != nil {
-		parts = append(parts, s.inviterView())
+		parts = append(parts, lipgloss.NewStyle().Width(max(s.width, 20)).Render(s.inviter.Question()))
 	}
 
 	switch {

@@ -110,12 +110,8 @@ func (s *Service) posts(user *sdk.Authorization, self sdk.UserDetails, cursor *s
 	return s.client.ListUserCommunity(context.Background(), user, self.Id, self.AccessHash, cursor)
 }
 
-// Errors of adding a friend by invite and of confirming an email, worded for the status.
-var (
-	errInvalidInvite = errors.New("invalid invite link")
-	errInviteExpired = errors.New("invite expired")
-	errWrongCode     = errors.New("wrong or expired code")
-)
+// errWrongCode is the error of confirming an email, worded for the status.
+var errWrongCode = errors.New("wrong or expired code")
 
 // inviteURL prefixes the token in invite links, like createFriendInviteLink in the web.
 const inviteURL = "https://invite.getfriend.ly/"
@@ -134,43 +130,6 @@ func (s *Service) invite(user *sdk.Authorization, revoke bool) (string, time.Tim
 	}
 
 	return inviteURL + generated.Token.Value(), generated.Expiration, nil
-}
-
-// lookup returns the token of invite, a link or a bare token, and the profile of its owner.
-func (s *Service) lookup(invite string) (sdk.FriendToken, *sdk.FriendTokenOwner, error) {
-	token, err := parseInvite(invite)
-	if err != nil {
-		return sdk.FriendToken{}, nil, err
-	}
-
-	owner, err := s.client.GetFriendTokenOwner(context.Background(), token)
-	if errors.Is(err, sdk.ErrFriendTokenExpired) {
-		return sdk.FriendToken{}, nil, errInviteExpired
-	}
-
-	return token, owner, err
-}
-
-// add adds the owner of token to the friends of the user.
-func (s *Service) add(user *sdk.Authorization, token sdk.FriendToken) error {
-	err := s.client.AddFriend(context.Background(), user, token)
-	if errors.Is(err, sdk.ErrFriendTokenExpired) {
-		return errInviteExpired
-	}
-
-	return err
-}
-
-// parseInvite returns the token that ends invite. That covers a bare token, an invite link and the older
-// getfriend.ly/#?reference=add/<token> link.
-func parseInvite(invite string) (sdk.FriendToken, error) {
-	invite = strings.TrimSuffix(strings.TrimSpace(invite), "/")
-	token, err := sdk.NewFriendToken(invite[strings.LastIndex(invite, "/")+1:])
-	if err != nil {
-		return sdk.FriendToken{}, fmt.Errorf("profile: failed to read invite: %w", errInvalidInvite)
-	}
-
-	return token, nil
 }
 
 // link emails a code that confirm takes to bind email to the user. The backend sends no new code while an earlier

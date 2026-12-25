@@ -1,11 +1,11 @@
-package profile
+package invite
 
 import (
 	"errors"
 	"testing"
 )
 
-func TestParseInvite(t *testing.T) {
+func TestParse(t *testing.T) {
 	const token = "Ab3_-.~xYz012345"
 	tests := []struct {
 		name, invite string
@@ -18,19 +18,19 @@ func TestParseInvite(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseInvite(tt.invite)
+			got, err := parse(tt.invite)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if got.Value() != token {
-				t.Errorf("parseInvite(%q) = %q, want %q", tt.invite, got.Value(), token)
+				t.Errorf("parse(%q) = %q, want %q", tt.invite, got.Value(), token)
 			}
 		})
 	}
 
 	for _, invite := range []string{"", "https://invite.getfriend.ly/", "https://invite.getfriend.ly/short"} {
-		if _, err := parseInvite(invite); !errors.Is(err, errInvalidInvite) {
-			t.Errorf("parseInvite(%q) error = %v, want errInvalidInvite", invite, err)
+		if _, err := parse(invite); !errors.Is(err, errInvalid) {
+			t.Errorf("parse(%q) error = %v, want errInvalid", invite, err)
 		}
 	}
 }
