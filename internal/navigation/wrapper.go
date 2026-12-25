@@ -47,6 +47,8 @@ type Wrapper struct {
 	// away is true while the terminal doesn't have the focus, and notify allows desktop notifications then
 	away   bool
 	notify bool
+	// progress tells that the terminal has a progress bar
+	progress bool
 	// choice is the index of the selected entry while the screen offers a menu
 	choice int
 	// unknown is the last pressed key if it did nothing. The footer names it.
@@ -60,8 +62,9 @@ type Wrapper struct {
 // have the focus.
 func NewWrapper(model router.Router, notify bool) Wrapper {
 	return Wrapper{
-		model:  model,
-		notify: notify,
+		model:    model,
+		notify:   notify,
+		progress: ui.HasProgressBar(),
 	}
 }
 
@@ -700,6 +703,10 @@ func (w Wrapper) View() tea.View {
 	view.MouseMode = tea.MouseModeCellMotion
 	view.ReportFocus = true
 	view.WindowTitle = w.windowTitle()
+	if done, ok := w.model.Progress(); ok && w.progress {
+		view.ProgressBar = tea.NewProgressBar(tea.ProgressBarDefault, int(done*100))
+	}
+
 	return view
 }
 

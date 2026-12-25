@@ -289,6 +289,16 @@ func (r Router) News() int {
 	return count
 }
 
+// Progress returns how much of its uploads the current screen has sent, from 0 to 1. ok is false when nothing uploads.
+func (r Router) Progress() (done float64, ok bool) {
+	holder, ok := r.screens[r.current].(interface{ Progress() (float64, bool) })
+	if !ok {
+		return 0, false
+	}
+
+	return holder.Progress()
+}
+
 // Sending reports whether something the user sent isn't on the server yet. Only screens with a Sending method send
 // after the user moved on.
 func (r Router) Sending() bool {

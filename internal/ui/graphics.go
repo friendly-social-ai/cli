@@ -40,6 +40,13 @@ func InTmux() bool {
 	return os.Getenv("TMUX") != "" && os.Getenv("TERM_PROGRAM") == "tmux"
 }
 
+// HasProgressBar reports whether the terminal draws the progress sequence. The sequence starts like a notification, so
+// other terminals may show each step as one. tmux doesn't, and newer versions pass the progress on.
+func HasProgressBar() bool {
+	return InTmux() || os.Getenv("TERM") == "xterm-kitty" || os.Getenv("WT_SESSION") != "" ||
+		strings.EqualFold(os.Getenv("TERM_PROGRAM"), "ghostty")
+}
+
 // NewGraphics returns Graphics, or nil when terminal doesn't support Unicode placeholders.
 func NewGraphics() *Graphics {
 	tmux := InTmux()
