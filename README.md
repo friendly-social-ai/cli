@@ -7,7 +7,32 @@ This is a fork of the [official CLI](https://git.getfriend.ly/cli). It runs on t
 
 ## Installation
 
-There's no official release for this project, you'll have to build from source and move it to your bin.
+There's no official release for this project, so Go builds it from source:
+
+```bash
+go install git.getfriend.ly/ai/cli/cmd/friendly@main
+```
+
+This puts `friendly` in `$GOBIN`, or in `$(go env GOPATH)/bin` when that isn't set. Make sure the folder is in your
+`PATH`. Go 1.21 or later downloads the Go version the project needs by itself.
+
+### Update
+
+Run the same command again.
+
+### Uninstall
+
+Log out in the app first, which deletes your saved login, feed and drafts. Then delete the binary:
+
+```bash
+rm "$(go env GOPATH)/bin/friendly" # or "$(go env GOBIN)/friendly" when GOBIN is set
+```
+
+These stay until you delete them:
+
+- `~/.config/friendly`, your config files
+- `~/.local/state/friendly`, the debug log
+- the `friendly` folder of your user cache folder (`~/Library/Caches` on macOS, `~/.cache` on Linux)
 
 ### Shameless plug
 

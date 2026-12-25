@@ -61,6 +61,6 @@ $(OUT_DIR)/lint.cache: $(SRC) | $(OUT_DIR)
 # building
 $(OUT_DIR)/build.cache: $(SRC) $(EMBED) | $(OUT_DIR)
 	@echo ">> Building CLI..."
-	@go build -o $(BIN_DIR)/cli cmd/main.go
+	@go build -o $(BIN_DIR)/cli ./cmd/friendly
 	@echo ">> Built in $(BIN_DIR)/cli"
 	@touch $@
