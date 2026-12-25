@@ -26,6 +26,9 @@ var tabs = []struct {
 	{screen.TypeProfile, "Profile"},
 }
 
+// awayPolls is the number of activity checks for each check of the feed while the terminal doesn't have the focus.
+const awayPolls = 5
+
 // Router orchestrates multiple screens.
 type Router struct {
 	current screen.Type
@@ -37,6 +40,9 @@ type Router struct {
 	refresh time.Duration
 	// away is true while the terminal doesn't have the focus. A terminal that doesn't report its focus counts as focused.
 	away bool
+	// polled is when the screens last checked for new data, and polls counts the checks
+	polled time.Time
+	polls  int
 
 	// spinner animates a busy status of the current screen, and spinning tells that its frames are ticking
 	spinner  spinner.Model
@@ -60,6 +66,7 @@ func NewRouter(models []screen.Model, faces *person.Faces, refresh time.Duration
 		screens: screens,
 		faces:   faces,
 		refresh: refresh,
+		polled:  time.Now(),
 		spinner: spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(ui.AccentStyle)),
 	}
 }
@@ -168,6 +175,14 @@ func (r Router) update(msg tea.Msg) (Router, tea.Cmd) {
 		r, cmd := r.broadcast(msg)
 		return r, tea.Batch(cmd, minute())
 	case screen.PollMsg:
+		// the user doesn't see the feed while away, so most checks are only for activity, which can notify
+		r.polls++
+		if r.away && r.polls%awayPolls != 0 {
+			r, cmd := r.target(screen.TypeActivity, msg)
+			return r, tea.Batch(cmd, r.poll())
+		}
+
+		r.polled = time.Now()
 		r, cmd := r.broadcast(msg)
 		return r, tea.Batch(cmd, r.poll())
 	case tea.BlurMsg:
@@ -179,7 +194,15 @@ func (r Router) update(msg tea.Msg) (Router, tea.Cmd) {
 		}
 
 		r.away = false
-		return r.look(screen.ShownMsg{})
+		r, shown := r.look(screen.ShownMsg{})
+		// no new check after a short time in another window
+		if r.refresh == 0 || time.Since(r.polled) < r.refresh/2 {
+			return r, shown
+		}
+
+		r.polled = time.Now()
+		r, cmd := r.broadcast(screen.PollMsg{})
+		return r, tea.Batch(shown, cmd)
 	case person.WantedMsg:
 		return r, tea.Batch(r.faces.Load(), r.faces.Wait())
 	case person.LoadedMsg:
