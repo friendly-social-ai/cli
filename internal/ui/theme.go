@@ -29,6 +29,7 @@ var (
 	// inputStyle frames text inputs. The focused one gets a highlighted border.
 	inputStyle        lipgloss.Style
 	inputFocusedStyle lipgloss.Style
+	chipStyle         lipgloss.Style
 
 	// listMarker marks every line of the selected item. Unselected items get an indent of the same width.
 	listMarker string
@@ -94,6 +95,7 @@ func apply(dark bool, c colors) {
 	inputStyle = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(ColorBorder).Padding(0, 1)
 	inputFocusedStyle = inputStyle.BorderForeground(ColorPrimary)
 	listMarker = lipgloss.NewStyle().Foreground(ColorPrimary).Render("▎ ")
+	chipStyle = lipgloss.NewStyle().Background(lipgloss.Color(c.selection)).Padding(0, 1)
 	selection = ansi.Style{}.BackgroundColor(lipgloss.Color(c.selection)).String()
 }
 
@@ -138,6 +140,26 @@ func Empty(width, height int, title, k, desc string) string {
 	hint := AccentStyle.Render(k) + MutedStyle.Render(" "+desc)
 	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center,
 		lipgloss.JoinVertical(lipgloss.Center, BoldStyle.Render(title), "", hint))
+}
+
+// Chips renders labels as chips, wrapped to width.
+func Chips(labels []string, width int) string {
+	var lines []string
+	line := ""
+	for _, label := range labels {
+		chip := chipStyle.Render(ansi.Truncate(label, max(width-2, 1), "…"))
+		if line != "" && lipgloss.Width(line)+1+lipgloss.Width(chip) > width {
+			lines = append(lines, line)
+			line = ""
+		}
+
+		if line != "" {
+			line += " "
+		}
+		line += chip
+	}
+
+	return strings.Join(append(lines, line), "\n")
 }
 
 // Box frames body in a rounded border of color c, with title set into the top border.

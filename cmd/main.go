@@ -14,6 +14,7 @@ import (
 	"git.getfriend.ly/ai/cli/internal/keys"
 	"git.getfriend.ly/ai/cli/internal/logging"
 	"git.getfriend.ly/ai/cli/internal/navigation"
+	"git.getfriend.ly/ai/cli/internal/person"
 	"git.getfriend.ly/ai/cli/internal/router"
 	"git.getfriend.ly/ai/cli/internal/screen"
 	"git.getfriend.ly/ai/cli/internal/screen/activity"
@@ -84,6 +85,7 @@ func run() int {
 			p.Send(router.TargetMsg{Type: screen.TypeAuth, Inner: auth.ExpiredMsg{}})
 		}},
 	})
+	faces := person.NewFaces(client, graphics)
 	screens := []screen.Model{
 		home.New(),
 		community.New(community.NewService(client), graphics, settings.Images == "off", settings.Indentation(homeDir)),
@@ -95,7 +97,7 @@ func run() int {
 		user.New(user.NewService(client)),
 	}
 
-	wrapper := navigation.NewWrapper(router.NewRouter(screens, settings.Refresh))
+	wrapper := navigation.NewWrapper(router.NewRouter(screens, faces, settings.Refresh))
 
 	p = tea.NewProgram(wrapper, options()...)
 	// tmux draws emoji at their grapheme width, which is how lipgloss measures them. It doesn't answer the query for

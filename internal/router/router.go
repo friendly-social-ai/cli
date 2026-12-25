@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"git.getfriend.ly/ai/cli/internal/keys"
+	"git.getfriend.ly/ai/cli/internal/person"
 	"git.getfriend.ly/ai/cli/internal/screen"
 	"git.getfriend.ly/ai/cli/internal/ui"
 	"github.com/charmbracelet/x/ansi"
@@ -31,6 +32,7 @@ type Router struct {
 	// tab is the last tab shown. It stays highlighted while a user profile covers it.
 	tab     screen.Type
 	screens map[screen.Type]screen.Model
+	faces   *person.Faces
 	// refresh is the time between screen.PollMsg, zero for none
 	refresh time.Duration
 
@@ -42,9 +44,9 @@ type Router struct {
 	height int
 }
 
-// NewRouter creates new Router based on provided screens. Every refresh it asks them to check for new data, never when
-// refresh is zero.
-func NewRouter(models []screen.Model, refresh time.Duration) Router {
+// NewRouter creates new Router based on provided screens, which draw avatars with faces. It asks them to check for new
+// data every refresh, or never when refresh is zero.
+func NewRouter(models []screen.Model, faces *person.Faces, refresh time.Duration) Router {
 	screens := make(map[screen.Type]screen.Model)
 	for _, m := range models {
 		screens[m.ID()] = m
@@ -54,13 +56,14 @@ func NewRouter(models []screen.Model, refresh time.Duration) Router {
 		current: models[0].ID(),
 		tab:     tabs[0].screen,
 		screens: screens,
+		faces:   faces,
 		refresh: refresh,
 		spinner: spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(ui.AccentStyle)),
 	}
 }
 
 func (r Router) Init() tea.Cmd {
-	cmds := []tea.Cmd{minute(), r.poll()}
+	cmds := []tea.Cmd{minute(), r.poll(), r.faces.Wait()}
 	for _, s := range r.screens {
 		cmds = append(cmds, s.Init())
 	}
@@ -165,6 +168,12 @@ func (r Router) update(msg tea.Msg) (Router, tea.Cmd) {
 	case screen.PollMsg:
 		r, cmd := r.broadcast(msg)
 		return r, tea.Batch(cmd, r.poll())
+	case person.WantedMsg:
+		return r, tea.Batch(r.faces.Load(), r.faces.Wait())
+	case person.LoadedMsg:
+		upload := r.faces.Put(msg)
+		r, cmd := r.broadcast(screen.FacesMsg{})
+		return r, tea.Batch(upload, cmd)
 	case ui.ExpireMsg:
 		msg.Apply()
 		return r, nil

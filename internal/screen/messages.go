@@ -28,6 +28,9 @@ type TickMsg struct{}
 // MinuteMsg reaches every screen once a minute, to redraw relative times.
 type MinuteMsg struct{}
 
+// FacesMsg reaches every screen when an avatar loads, so they draw it.
+type FacesMsg struct{}
+
 // PollMsg reaches every screen at the refresh the user sets, to check for new posts and activity.
 type PollMsg struct{}
 

@@ -3,8 +3,33 @@ package ui
 import (
 	"fmt"
 	"image"
+	"image/color"
+	"math"
 	"strings"
+
+	"golang.org/x/image/draw"
 )
+
+// Round returns the center square of img scaled to side pixels and cut to a circle.
+func Round(img image.Image, side int) image.Image {
+	b := img.Bounds()
+	n := min(b.Dx(), b.Dy())
+	from := image.Rect(0, 0, n, n).Add(b.Min).Add(image.Pt((b.Dx()-n)/2, (b.Dy()-n)/2))
+	out := image.NewNRGBA(image.Rect(0, 0, side, side))
+	draw.CatmullRom.Scale(out, out.Rect, img, from, draw.Src, nil)
+
+	r := float64(side) / 2
+	for y := range side {
+		for x := range side {
+			// the edge fades over one pixel
+			inside := r - math.Hypot(float64(x)+0.5-r, float64(y)+0.5-r)
+			c := out.NRGBAAt(x, y)
+			out.SetNRGBA(x, y, color.NRGBA{R: c.R, G: c.G, B: c.B, A: uint8(float64(c.A) * max(min(inside+0.5, 1), 0))})
+		}
+	}
+
+	return out
+}
 
 // RenderImage draws img with half-block characters, each cell holding two vertically stacked pixels.
 // Result fits into width cells and maxRows lines keeping aspect ratio. Requires truecolor terminal.
