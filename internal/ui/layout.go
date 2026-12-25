@@ -4,8 +4,71 @@ import (
 	"strings"
 	"unicode"
 
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
+
+// Measure is the widest text beside a list gets, in cells.
+const Measure = 88
+
+// splitWidth is the narrowest screen that shows two panes side by side. At that width the right one has room for
+// Measure.
+const splitWidth = 140
+
+// divider goes between two panes.
+const divider = " │ "
+
+// Split returns the widths of the left and the right pane on a screen width cells wide. left is 0 when the screen has
+// room for one pane only.
+func Split(width int) (left, right int) {
+	if width < splitWidth {
+		return 0, width
+	}
+
+	divided := width - ansi.StringWidth(divider)
+	left = min(width*36/100, 60, divided-Measure-margin)
+	return left, divided - left
+}
+
+// margin is what text leaves free in its pane, for the marker and for emoji that terminals draw wider than measured.
+const margin = 4
+
+// ListWidth returns the width of text in a list on a screen width cells wide. It fills the left pane, or the screen
+// when there is one pane.
+func ListWidth(width int) int {
+	left, right := Split(width)
+	if left == 0 {
+		left = right
+	}
+
+	return max(left-margin, 20)
+}
+
+// ReadingWidth returns the width of text in the right pane, or on the screen when there is one pane.
+func ReadingWidth(width int) int {
+	left, right := Split(width)
+	if left > 0 {
+		right = min(right, Measure+margin)
+	}
+
+	return max(right-margin, 20)
+}
+
+// Columns joins two panes with a divider between them. Both take height lines.
+func Columns(left, right string, leftWidth, height int) string {
+	// conjuncts split before measuring, so the divider stays in its column
+	lefts := strings.Split(Clip(SplitConjuncts(left), leftWidth, height), "\n")
+	rights := strings.Split(right, "\n")
+	middle := lipgloss.NewStyle().Foreground(ColorBorder).Render(divider)
+	for i := range lefts {
+		lefts[i] = pad(lefts[i], leftWidth) + ansi.ResetStyle + middle
+		if i < len(rights) {
+			lefts[i] += rights[i]
+		}
+	}
+
+	return strings.Join(lefts, "\n")
+}
 
 // Overlay draws box over view with its top left corner at cell x, y.
 func Overlay(view, box string, x, y int) string {

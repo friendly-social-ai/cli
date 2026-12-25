@@ -7,13 +7,14 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"git.getfriend.ly/ai/cli/internal/keys"
+	"git.getfriend.ly/ai/cli/internal/person"
 	"git.getfriend.ly/ai/cli/internal/router"
 	"git.getfriend.ly/ai/cli/internal/screen"
 	"git.getfriend.ly/ai/cli/internal/screen/auth"
 	"git.getfriend.ly/ai/cli/internal/ui"
 	sdk "git.getfriend.ly/ai/golang-sdk"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // refreshMsg asks people screen to reload people for the current user.
@@ -47,6 +48,7 @@ type loadedMsg struct {
 // Screen is a model of people screen.
 type Screen struct {
 	service *Service
+	faces   *person.Faces
 	user    *sdk.Authorization
 	entries []sdk.FeedEntry
 
@@ -54,22 +56,25 @@ type Screen struct {
 		status *ui.Status
 		filter *ui.Filter
 		list   *ui.List
+		pane   *ui.Pane
 	}
 
 	width  int
 	height int
 }
 
-// New creates new Screen from Service.
-func New(service *Service) Screen {
+// New creates new Screen from Service, which draws avatars with faces.
+func New(service *Service, faces *person.Faces) Screen {
 	result := Screen{
 		service: service,
+		faces:   faces,
 	}
 
 	result.content.status = ui.NewStatus()
 	result.content.filter = ui.NewFilter()
 
 	result.content.list = ui.NewList()
+	result.content.pane = ui.NewPane()
 	result.content.list.SetGap(1)
 	result.content.list.Reset(result.items()...)
 
@@ -98,12 +103,17 @@ func (s Screen) load() tea.Cmd {
 	}
 }
 
-// items builds list of people.
+// items builds list of people. A wide screen lists them in short, since the selected one shows beside the list.
 func (s Screen) items() []ui.Component {
+	left, _ := ui.Split(s.width)
 	listed := s.listed()
 	items := make([]ui.Component, len(listed))
 	for i, index := range listed {
-		items[i] = ui.NewLabel(s.card(s.entries[index]))
+		if left > 0 {
+			items[i] = ui.NewLabel(s.row(s.entries[index], left-4))
+		} else {
+			items[i] = ui.NewLabel(s.card(s.entries[index], ui.ReadingWidth(s.width)))
+		}
 	}
 
 	return items
@@ -136,10 +146,6 @@ func (s Screen) actions() []ui.Action {
 	}
 
 	var actions []ui.Action
-	if s.content.list.Scrollable() {
-		actions = append(actions, ui.Action{Key: keys.Hint("scroll", keys.Label(keys.Navigation.HalfPageDown, keys.Navigation.HalfPageUp, "/"))})
-	}
-
 	if listed := s.listed(); len(listed) > 0 {
 		desc := "connect"
 		if s.entries[listed[s.content.list.Cursor()]].IsRequest {
@@ -188,6 +194,9 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		s.width = msg.Width
 		s.height = msg.Height
+		s.content.list.Set(s.items()...)
+		return s, nil
+	case screen.FacesMsg:
 		s.content.list.Set(s.items()...)
 		return s, nil
 	case loadedMsg:
@@ -283,64 +292,72 @@ func (s Screen) View() string {
 		return ui.MutedStyle.Render("log in to see people")
 	case len(s.entries) == 0 && s.content.status.Value() == "":
 		return ui.Empty(s.width, s.height, "you're all caught up", keys.Common.Refresh.Key(), "to check again")
+	case len(s.entries) == 0:
+		return ""
 	}
 
+	left, _ := ui.Split(s.width)
 	var top []string
-	if filter := s.content.filter.View(s.width); filter != "" {
+	if filter := s.content.filter.View(ui.ListWidth(s.width)); filter != "" {
 		top = append(top, filter)
 	}
 
 	if s.content.filter.Query() != "" && len(s.listed()) == 0 {
-		top = append(top, ui.MutedStyle.Render("nobody matches"))
+		top = append(top, "  "+ui.MutedStyle.Render("nobody matches"))
 	}
 
-	s.content.list.SetWidth(s.width)
-	if len(top) == 0 {
-		s.content.list.SetHeight(s.height)
-		s.content.list.SetTop(0)
-		return s.content.list.View()
+	head := ""
+	if len(top) > 0 {
+		head = strings.Join(top, "\n\n") + "\n\n"
 	}
 
-	header := strings.Join(top, "\n\n")
-	s.content.list.SetHeight(max(s.height-lipgloss.Height(header)-1, 3))
-	// the list starts below the header and the blank line after it
-	s.content.list.SetTop(lipgloss.Height(header) + 1)
-	return lipgloss.JoinVertical(lipgloss.Left, header, "", s.content.list.View())
+	// the list starts below the filter and the blank line after it
+	above := strings.Count(head, "\n")
+	s.content.list.SetHeight(max(s.height-above, 3))
+	s.content.list.SetTop(above)
+	// cards mark the selection without a background, which would hide their chips
+	s.content.list.SetWidth(left)
+	view := head + s.content.list.View()
+	if left == 0 {
+		return view
+	}
+
+	reading := ""
+	if listed := s.listed(); len(listed) > 0 {
+		entry := s.entries[listed[s.content.list.Cursor()]]
+		reading = "  " + strings.ReplaceAll(s.card(entry, ui.ReadingWidth(s.width)), "\n", "\n  ")
+		reading = s.content.pane.View(entry.Details.Id, reading, s.height)
+	}
+
+	return ui.Columns(view, reading, left, s.height)
 }
 
-// card renders a person wrapped to screen width.
-func (s Screen) card(entry sdk.FeedEntry) string {
+// row renders a person in short: the nickname and why they are listed.
+func (s Screen) row(entry sdk.FeedEntry, width int) string {
 	details := entry.Details
-
-	interests := make([]string, len(details.Interests.Value()))
-	for i, interest := range details.Interests.Value() {
-		interests[i] = interest.Value()
+	note := ui.Emojize(details.Description.Value())
+	if len(entry.CommonFriends) > 0 {
+		note = person.Common(entry.CommonFriends)
 	}
 
-	var tags []string
 	if entry.IsRequest {
-		tags = append(tags, "wants to be friends")
-	}
-	if n := len(entry.CommonFriends); n > 0 {
-		tags = append(tags, fmt.Sprintf("%d common friends", n))
+		note = "wants to be friends"
 	}
 
-	lines := []string{ui.Emojize(details.Description.Value())}
-	if fields := ui.Fields(
-		"interests", strings.Join(interests, ", "),
-		"social link", details.SocialLink.Value()); fields != "" {
-		lines = append(lines, fields)
-	}
-	if len(tags) > 0 {
-		lines = append(lines, ui.AccentStyle.Render(strings.Join(tags, " · ")))
+	note = strings.ReplaceAll(note, "\n", " ")
+	return s.faces.Beside(&details, ui.BoldStyle.Render(ansi.Truncate(details.Nickname.Value(), width-person.Gutter, "…"))+
+		"\n"+ui.MutedStyle.Render(ansi.Truncate(note, width-person.Gutter, "…")))
+}
+
+// card renders the profile of a person wrapped to width.
+func (s Screen) card(entry sdk.FeedEntry, width int) string {
+	why := ""
+	switch {
+	case entry.IsRequest:
+		why = ui.AccentStyle.Render("wants to be friends")
+	case entry.IsExtendedNetwork:
+		why = ui.MutedStyle.Render("from your extended network")
 	}
 
-	// leave room for list marker plus slack for emoji that terminals draw wider than measured
-	width := 0
-	if s.width > 0 {
-		width = max(s.width-6, 20)
-	}
-
-	body := lipgloss.NewStyle().Width(width).Render(strings.Join(lines, "\n"))
-	return ui.BoldStyle.Render(details.Nickname.Value()) + "\n" + body
+	return s.faces.Card(entry.Details, width, why, ui.MutedStyle.Render(person.Common(entry.CommonFriends)))
 }
