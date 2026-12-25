@@ -13,6 +13,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"git.getfriend.ly/ai/cli/internal/browser"
+	"git.getfriend.ly/ai/cli/internal/imagefile"
 	"git.getfriend.ly/ai/cli/internal/router"
 	"git.getfriend.ly/ai/cli/internal/screen"
 	"git.getfriend.ly/ai/cli/internal/screen/auth"
@@ -790,13 +791,13 @@ func (s *Screen) completePath() {
 
 // refreshFiles completes the path typed into the attach prompt and describes the file it points to.
 func (s *Screen) refreshFiles() {
-	s.files, s.suggestion = completions(s.content.prompt.Value()), 0
+	s.files, s.suggestion = imagefile.Completions(s.content.prompt.Value()), 0
 	s.describeFile()
 }
 
 // describeFile describes the file the attach prompt points to, or why it can't be attached.
 func (s *Screen) describeFile() {
-	info, err := describe(s.promptPath())
+	info, err := imagefile.Describe(s.promptPath(), imagefile.MaxBytes)
 	switch {
 	case err != nil:
 		s.fileInfo = ui.DangerStyle.Render(err.Error())
@@ -1329,7 +1330,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			break
 		}
 
-		paths := droppedImages(msg.Content)
+		paths := imagefile.Dropped(msg.Content)
 		if paths == nil {
 			break
 		}
