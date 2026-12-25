@@ -4,12 +4,14 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"git.getfriend.ly/ai/cli/internal/imagefile"
+	"git.getfriend.ly/ai/cli/internal/invite"
 	"git.getfriend.ly/ai/cli/internal/keys"
 	"git.getfriend.ly/ai/cli/internal/person"
 	"git.getfriend.ly/ai/cli/internal/router"
 	"git.getfriend.ly/ai/cli/internal/screen"
 	"git.getfriend.ly/ai/cli/internal/screen/auth"
 	"git.getfriend.ly/ai/cli/internal/ui"
+	sdk "git.getfriend.ly/ai/golang-sdk"
 )
 
 // Messages produced by key actions of the screen.
@@ -18,13 +20,29 @@ type (
 	nextMsg struct{}
 	// fieldMsg moves typing by step fields, down for a positive step and up for a negative one.
 	fieldMsg struct{ step int }
+	// addMsg adds the friend who made the invite, and otherMsg asks for another invite
+	addMsg   struct{}
+	otherMsg struct{}
+	// laterMsg logs in without an invite
+	laterMsg struct{}
 )
 
-// Screen is a model of registration screen.
+// Results of requests.
+type (
+	registeredMsg struct{ user *sdk.Authorization }
+	foundMsg      struct{ invite *invite.Invite }
+	// failedMsg reports that a request about an invite failed
+	failedMsg struct{ err error }
+)
+
+// Screen is a model of registration screen. After registering it asks for an invite, like the web, and then logs in.
 type Screen struct {
 	service *Service
 	// submitting locks the form until its request ends
 	submitting bool
+	// user is the registered user until they log in, and invite is the one to confirm
+	user   *sdk.Authorization
+	invite *invite.Invite
 
 	content struct {
 		list   *ui.List
@@ -39,6 +57,10 @@ type Screen struct {
 		}
 		// avatar is the last of fields
 		avatar *imagefile.Field
+
+		// invites is the form after registration, with only the invite field
+		invites *ui.List
+		invite  *ui.Field
 	}
 
 	width  int
@@ -79,6 +101,11 @@ func New(service *Service, faces *person.Faces) Screen {
 		result.content.field.social,
 		result.content.avatar)
 
+	result.content.invite = ui.FormField("invite link", 0)
+	result.content.invite.Check = invite.Check
+	result.content.invite.Raw().Placeholder = "https://invite.getfriend.ly/..."
+	result.content.invites = ui.NewList(result.content.invite)
+
 	return result
 }
 
@@ -95,6 +122,20 @@ func (s Screen) Init() tea.Cmd {
 func (s Screen) actions() []ui.Action {
 	if s.submitting {
 		return nil
+	}
+
+	if s.invite != nil {
+		return []ui.Action{
+			{Key: keys.Bind("add friend", keys.Common.Confirm), Msg: addMsg{}},
+			{Key: keys.Bind("use another link", keys.Common.Cancel), Msg: otherMsg{}},
+		}
+	}
+
+	if s.user != nil {
+		return []ui.Action{
+			{Key: keys.Bind("continue", keys.Common.Confirm), Msg: nextMsg{}},
+			{Key: keys.Bind("skip for now", keys.Common.Cancel), Msg: laterMsg{}},
+		}
 	}
 
 	if actions := s.content.avatar.Actions(); actions != nil {
@@ -114,9 +155,23 @@ func (s Screen) actions() []ui.Action {
 	}
 }
 
-// Typing reports that the screen always takes typed text.
-func (Screen) Typing() bool {
-	return true
+// Typing reports whether the screen takes typed text, which it does until it asks about an invite.
+func (s Screen) Typing() bool {
+	return s.invite == nil
+}
+
+// Question returns what the screen asks to confirm, or "".
+func (s Screen) Question() string {
+	if s.invite == nil || s.submitting {
+		return ""
+	}
+
+	return s.invite.Question()
+}
+
+// Harmless reports whether the question is about adding a friend, which is safe to confirm.
+func (s Screen) Harmless() bool {
+	return s.invite != nil
 }
 
 func (s Screen) Keys() []key.Binding {
@@ -137,17 +192,47 @@ func (s Screen) submit() tea.Cmd {
 			return screen.ErrorMsg{Value: err}
 		}
 
+		return registeredMsg{user: user}
+	}
+}
+
+// lookup finds the friend who made the typed invite.
+func (s *Screen) lookup() tea.Cmd {
+	s.submitting = true
+	s.content.invites.Update(ui.UnfocusMsg{})
+	s.content.status.Busy("checking invite")
+	link := s.content.invite.Value()
+	return func() tea.Msg {
+		found, err := invite.Lookup(s.service.client, link)
+		if err != nil {
+			return failedMsg{err: err}
+		}
+
+		return foundMsg{invite: found}
+	}
+}
+
+// accept adds the friend and then logs in, so every screen loads with the new friend.
+func (s *Screen) accept() tea.Cmd {
+	s.submitting = true
+	s.content.status.Busy("adding friend")
+	user, found := s.user, s.invite
+	return func() tea.Msg {
+		if err := found.Accept(s.service.client, user); err != nil {
+			return failedMsg{err: err}
+		}
+
 		return router.BroadcastMsg{Inner: auth.LoginMsg{User: user}}
 	}
 }
 
-// reset clears the form. The command frees the preview of the picture.
+// reset clears both forms. The command frees the preview of the picture.
 func (s *Screen) reset() tea.Cmd {
-	for _, field := range s.content.fields {
+	for _, field := range append([]*ui.Field{s.content.invite}, s.content.fields...) {
 		field.Set("")
 	}
 
-	s.submitting = false
+	s.submitting, s.user, s.invite = false, nil, nil
 	s.content.list.Select(0)
 	s.content.status.Set("")
 	return s.content.avatar.Reset(nil)
@@ -159,15 +244,52 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		if action := ui.Dispatch(s.actions(), msg); action != nil {
 			return s, screen.Send(action)
 		}
+	case registeredMsg:
+		s.submitting, s.user = false, msg.user
+		return s, tea.Batch(s.content.status.Notice("account created"), s.content.invites.SelectFocused(0))
+	case foundMsg:
+		s.submitting, s.invite = false, msg.invite
+		s.content.status.Set("")
+		return s, nil
+	case failedMsg:
+		s.submitting, s.invite = false, nil
+		s.content.status.Set(ui.DangerStyle.Render(screen.ErrorText(msg.err)))
+		return s, s.content.invites.SelectFocused(0)
+	case addMsg:
+		return s, s.accept()
+	case otherMsg:
+		s.invite = nil
+		s.content.invite.Set("")
+		return s, s.content.invites.SelectFocused(0)
+	case laterMsg:
+		return s, screen.Send(router.BroadcastMsg{Inner: auth.LoginMsg{User: s.user}})
 	case imagefile.LoadedMsg:
 		return s, s.content.avatar.Show(msg)
 	case tea.PasteMsg:
 		// a file dropped on any field of the form is the picture
-		if paths := imagefile.Dropped(msg.Content); !s.submitting && paths != nil {
+		if paths := imagefile.Dropped(msg.Content); s.user == nil && !s.submitting && paths != nil {
 			focus := s.content.list.SelectFocused(len(s.content.fields) - 1)
 			return s, tea.Batch(focus, s.content.avatar.Pick(paths[0]))
 		}
+
+		// a pasted link needs no key
+		if s.user != nil && s.invite == nil && !s.submitting {
+			s.content.invites.Update(msg)
+			if s.content.invite.Valid() {
+				return s, s.lookup()
+			}
+
+			return s, nil
+		}
 	case nextMsg:
+		if s.user != nil {
+			if !s.content.invite.Valid() {
+				return s, nil
+			}
+
+			return s, s.lookup()
+		}
+
 		if cursor := s.content.list.Cursor(); cursor < len(s.content.fields)-1 {
 			if s.content.fields[cursor].Valid() {
 				cursor++
@@ -203,13 +325,18 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		return s, nil
 	}
 
-	_, cmd := s.content.list.Update(msg)
+	list := s.content.list
+	if s.user != nil {
+		list = s.content.invites
+	}
+
+	_, cmd := list.Update(msg)
 	return s, cmd
 }
 
-// Unsaved reports whether any field has text.
+// Unsaved reports whether any field has text that isn't sent yet.
 func (s Screen) Unsaved() bool {
-	return ui.Filled(s.content.fields)
+	return s.user == nil && ui.Filled(s.content.fields)
 }
 
 func (s Screen) Status() *ui.Status {
@@ -217,8 +344,15 @@ func (s Screen) Status() *ui.Status {
 }
 
 func (s Screen) View() string {
-	ui.FitFields(s.content.fields, s.width)
-	face := s.content.avatar.Face(s.content.field.nickname.Value(), nil)
+	ui.FitFields(append([]*ui.Field{s.content.invite}, s.content.fields...), s.width)
+	name := s.content.field.nickname.Value()
+	face := s.content.avatar.Face(name, nil)
+	if s.user != nil {
+		return ui.Form(s.width, s.height, face, "welcome, "+name,
+			"friendly is a network of friends. paste the invite link one of them sent you, or skip and add it later in your profile",
+			s.content.invites)
+	}
+
 	view := ui.Form(s.width, s.height, face, "create an account", "link an email later, so you can log back in", s.content.list)
 	return s.content.avatar.Over(view, s.content.list.Line(len(s.content.fields)-1), s.width, s.height)
 }
