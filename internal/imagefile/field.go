@@ -148,7 +148,7 @@ func (f *Field) refresh() tea.Cmd {
 	f.files, f.chosen, f.hidden = nil, 0, false
 	if text := f.Value(); text != "" && text != current {
 		f.files = Completions(text)
-		if slices.Contains(f.files, text[strings.LastIndex(text, "/")+1:]) {
+		if _, name := Split(text); slices.Contains(f.files, name) {
 			f.files = nil
 		}
 	}
@@ -168,7 +168,8 @@ func (f *Field) path() string {
 		return typed
 	}
 
-	return typed[:strings.LastIndex(typed, "/")+1] + f.files[f.chosen]
+	dir, _ := Split(typed)
+	return dir + f.files[f.chosen]
 }
 
 // preview loads the image at path, and frees the last preview when there is no image.
@@ -292,8 +293,8 @@ func (f *Field) Over(form string, y, width, height int) string {
 
 	below, inner := y+lipgloss.Height(f.View()), min(width-4, ui.FormWidth)
 	room := max(height-below, y)
-	typed := f.Value()
-	popup := ui.Popup(ui.MutedStyle.Render(f.info), options, typed[strings.LastIndex(typed, "/")+1:], f.chosen,
+	_, name := Split(f.Value())
+	popup := ui.Popup(ui.MutedStyle.Render(f.info), options, name, f.chosen,
 		max(min(maxOptions, room-2), 1), inner-6)
 	if room > height-below {
 		below = y - lipgloss.Height(popup)

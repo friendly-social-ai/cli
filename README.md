@@ -79,7 +79,8 @@ make run
 - The app keeps one draft for a new post and one for each post you reply to, also after you quit.
 - The feed of the last run shows while the new one loads. The app saves it and the drafts in the `friendly` folder of
   your user cache folder. Logging out deletes both.
-- Pasting an image reads the clipboard with `osascript` on macOS, and `wl-paste` or `xclip` on Linux.
+- Pasting an image reads the clipboard with `osascript` on macOS, `powershell` on Windows, and `wl-paste` or `xclip` on
+  Linux.
 - Emoji shortcode supports
 - LaTeX math, read the same way as on the web. Inline `$...$` becomes Unicode, so `$\alpha^2$` shows as α². Display
   math goes between `$$` lines or in a ` ```math ` block. It draws as an image with MathJax when the terminal has

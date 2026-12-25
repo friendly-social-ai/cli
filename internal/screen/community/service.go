@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -220,13 +221,23 @@ func (s *Service) uploadClipboard(user *sdk.Authorization, progress *transfer) (
 	return s.upload(user, path, progress)
 }
 
+// readClipboard is the PowerShell script that prints the image in the clipboard as a png in base64.
+const readClipboard = `Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$image = [System.Windows.Forms.Clipboard]::GetImage()
+if (!$image) { exit 1 }
+$png = New-Object System.IO.MemoryStream
+$image.Save($png, [System.Drawing.Imaging.ImageFormat]::Png)
+[Convert]::ToBase64String($png.ToArray())`
+
 // clipboardImage saves the image in the system clipboard to a temporary png file and returns its path. It reads the
-// clipboard with osascript on macOS, and with wl-paste or xclip elsewhere.
+// clipboard with osascript on macOS, PowerShell on Windows, and wl-paste or xclip elsewhere.
 func clipboardImage() (string, error) {
 	var cmd *exec.Cmd
 	switch {
 	case runtime.GOOS == "darwin":
 		cmd = exec.Command("osascript", "-e", "the clipboard as «class PNGf»")
+	case runtime.GOOS == "windows":
+		cmd = exec.Command("powershell", "-NoProfile", "-STA", "-Command", readClipboard)
 	case os.Getenv("WAYLAND_DISPLAY") != "":
 		cmd = exec.Command("wl-paste", "--type", "image/png")
 	default:
@@ -242,12 +253,16 @@ func clipboardImage() (string, error) {
 		return "", fmt.Errorf("failed to read the clipboard: %w", err)
 	}
 
-	// osascript prints the image as «data PNGf89504E47...» in hex
-	if runtime.GOOS == "darwin" {
-		hexed := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(string(data)), "«data PNGf"), "»")
-		if data, err = hex.DecodeString(hexed); err != nil {
-			return "", fmt.Errorf("failed to read the clipboard image: %w", err)
-		}
+	switch text := strings.TrimSpace(string(data)); runtime.GOOS {
+	case "darwin":
+		// osascript prints the image as «data PNGf89504E47...» in hex
+		data, err = hex.DecodeString(strings.TrimSuffix(strings.TrimPrefix(text, "«data PNGf"), "»"))
+	case "windows":
+		data, err = base64.StdEncoding.DecodeString(text)
+	}
+
+	if err != nil {
+		return "", fmt.Errorf("failed to read the clipboard image: %w", err)
 	}
 
 	f, err := os.CreateTemp("", "clipboard-*.png")

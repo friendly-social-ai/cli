@@ -8,10 +8,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode"
 )
+
+// windows is true where a backslash separates folders. Elsewhere it escapes the character after it.
+var windows = runtime.GOOS == "windows"
 
 // MaxBytes limits the size of an uploaded image, same as web.
 const MaxBytes = 5_000_000
@@ -67,6 +71,17 @@ func Describe(path string, limit int64) (string, error) {
 	return fmt.Sprintf("%s · %s · %dx%d", filepath.Base(path), weight, config.Width, config.Height), nil
 }
 
+// Split splits a typed path after its last separator, into the folder and the name in it.
+func Split(typed string) (dir, name string) {
+	separators := "/"
+	if windows {
+		separators = `/\`
+	}
+
+	i := strings.LastIndexAny(typed, separators) + 1
+	return typed[:i], typed[i:]
+}
+
 // Clean turns path typed or dropped onto the terminal into a file path, removing quotes, shell escapes and
 // file:// prefix, and expanding ~.
 func Clean(path string) (string, error) {
@@ -77,7 +92,7 @@ func Clean(path string) (string, error) {
 
 	if n := len(path); n >= 2 && (path[0] == '\'' || path[0] == '"') && path[n-1] == path[0] {
 		path = path[1 : n-1]
-	} else {
+	} else if !windows {
 		var b strings.Builder
 		escaped := false
 		for _, r := range path {
@@ -100,9 +115,13 @@ func Clean(path string) (string, error) {
 		}
 
 		path = u.Path
+		// the path of file:///C:/cat.png is /C:/cat.png
+		if windows {
+			path = strings.TrimPrefix(path, "/")
+		}
 	}
 
-	if path == "~" || strings.HasPrefix(path, "~/") {
+	if path == "~" || strings.HasPrefix(path, "~/") || windows && strings.HasPrefix(path, `~\`) {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return "", fmt.Errorf("failed to expand ~: %w", err)
@@ -121,14 +140,15 @@ var imageExts = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".gif
 // It lists directories with a trailing slash and png, jpeg or gif files, sorted by name. Hidden entries show once the
 // last part starts with a dot.
 func Completions(typed string) []string {
-	i := strings.LastIndex(typed, "/") + 1
-	prefix := strings.ToLower(strings.ReplaceAll(typed[i:], `\`, ""))
-	dir := "."
-	if i > 0 {
-		var err error
-		if dir, err = Clean(typed[:i]); err != nil {
-			return nil
-		}
+	dir, name := Split(typed)
+	prefix := strings.ToLower(strings.ReplaceAll(name, `\`, ""))
+	if dir == "" {
+		dir = "."
+	}
+
+	dir, err := Clean(dir)
+	if err != nil {
+		return nil
 	}
 
 	entries, err := os.ReadDir(dir)
@@ -192,7 +212,7 @@ func splitPaths(text string) []string {
 			if r == quote {
 				quote = 0
 			}
-		case r == '\\':
+		case r == '\\' && !windows:
 			escaped = true
 		case r == '\'' || r == '"':
 			quote = r

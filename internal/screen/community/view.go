@@ -12,6 +12,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"git.getfriend.ly/ai/cli/internal/imagefile"
 	"git.getfriend.ly/ai/cli/internal/keys"
 	"git.getfriend.ly/ai/cli/internal/person"
 	"git.getfriend.ly/ai/cli/internal/router"
@@ -1262,9 +1263,9 @@ func (s Screen) popups(height int) []string {
 				options[i].Text = name
 			}
 
-			typed := s.content.prompt.Value()
+			_, name := imagefile.Split(s.content.prompt.Value())
 			rows = max(min(suggestionLimit, height-2-lipgloss.Height(popups[0])), 1)
-			popups = append(popups, ui.Popup(s.fileInfo, options, typed[strings.LastIndex(typed, "/")+1:],
+			popups = append(popups, ui.Popup(s.fileInfo, options, name,
 				min(s.suggestion, len(options)-1), rows, min(s.textWidth(), 60)))
 		case s.fileInfo != "":
 			popups = append(popups, ui.Box("", s.fileInfo, ui.ColorBorder))

@@ -1136,7 +1136,8 @@ func (s Screen) promptPath() string {
 		return typed
 	}
 
-	return typed[:strings.LastIndex(typed, "/")+1] + s.files[min(s.suggestion, len(s.files)-1)]
+	dir, _ := imagefile.Split(typed)
+	return dir + s.files[min(s.suggestion, len(s.files)-1)]
 }
 
 // completePath puts the chosen completion into the attach prompt.
@@ -1853,7 +1854,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			return s, nil
 		}
 
-		if dir := path[:strings.LastIndex(path, "/")+1]; dir != "" {
+		if dir, _ := imagefile.Split(path); dir != "" {
 			s.attachDir = dir
 		}
 
