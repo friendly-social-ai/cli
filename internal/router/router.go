@@ -226,11 +226,20 @@ func (r Router) Keys() []key.Binding {
 	return bindings
 }
 
-// Unsaved reports whether the current screen has typed text that quitting would lose. Only screens with an Unsaved
-// method can have any.
+// Unsaved reports whether a tab or the current screen has typed text that quitting would lose. Only screens with an
+// Unsaved method can have any. The login forms keep their text after login, so they count only while they show.
 func (r Router) Unsaved() bool {
-	holder, ok := r.screens[r.current].(interface{ Unsaved() bool })
-	return ok && holder.Unsaved()
+	for id, s := range r.screens {
+		if id != r.current && !r.isTab(id) {
+			continue
+		}
+
+		if holder, ok := s.(interface{ Unsaved() bool }); ok && holder.Unsaved() {
+			return true
+		}
+	}
+
+	return false
 }
 
 // Typing reports whether the current screen takes typed text. Only screens with a Typing method can.

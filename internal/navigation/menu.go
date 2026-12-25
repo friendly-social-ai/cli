@@ -14,7 +14,7 @@ const menuWidth = 30
 
 // choosing reports whether the current screen offers a menu, where the cursor moves and enter picks.
 func (w Wrapper) choosing() bool {
-	return w.model.Choice()
+	return !w.quitting && w.model.Choice()
 }
 
 // menu returns the entries of the menu, which are the actions of the screen besides the one that closes it.
@@ -68,7 +68,7 @@ func (w Wrapper) menuView() string {
 
 	body := ui.Options(options, "", w.choice, min(menuWidth, w.width-6))
 	hints := []key.Binding{keys.Bind("choose", keys.Common.Confirm), keys.Bind("close", keys.Common.Cancel)}
-	return ui.Box(ui.BoldStyle.Render(w.model.Question()), body+"\n\n"+renderKeys(hints, w.width-6, -1), ui.ColorPrimary)
+	return ui.Box(ui.BoldStyle.Render(w.question()), body+"\n\n"+renderKeys(hints, w.width-6, -1), ui.ColorPrimary)
 }
 
 // menuKeyAt returns the key of the menu entry on the screen at x, y, or "" when there is none.

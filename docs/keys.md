@@ -29,7 +29,7 @@ delete = []               # unbinds the action
 - Sequences don't work while you type, in the composer and in forms.
 - `navigation` and `common` actions need at least one key. Other actions can be unbound with `[]`.
 - Keys the composer and forms use while you type must not be text, so pick one with `ctrl` or `alt`. The composer's `cancel` works only in normal mode, so `esc` leaves insert mode first.
-- `ctrl+c` always quits.
+- `ctrl+c` always quits. `quit` asks first when you would lose something you wrote.
 
 A file with mistakes stops the app before it starts and lists every mistake. Examples are a key used twice on one
 screen, or a screen key that a navigation key would take first. Nothing from the file applies until you fix it.

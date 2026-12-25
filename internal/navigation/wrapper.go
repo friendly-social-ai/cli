@@ -37,6 +37,8 @@ type Wrapper struct {
 	// pending holds the keys of a sequence so far, joined by spaces, while it waits for the next key. A key that doesn't
 	// continue it, or mouse input, cancels it.
 	pending string
+	// quitting is true while the app asks whether to quit and lose typed text
+	quitting bool
 	// choice is the index of the selected entry while the screen offers a menu
 	choice int
 	// unknown is the last pressed key if it did nothing. The footer names it.
@@ -147,7 +149,7 @@ func (w Wrapper) update(msg tea.Msg) (Wrapper, tea.Cmd) {
 		}
 
 		// the wheel scrolls the list. It does nothing while typing, since the cursor could follow the scroll off the field.
-		if !w.typing && w.model.Question() == "" {
+		if !w.typing && w.question() == "" {
 			switch msg.Button {
 			case tea.MouseWheelDown:
 				return w, func() tea.Msg {
@@ -173,7 +175,8 @@ func (w Wrapper) update(msg tea.Msg) (Wrapper, tea.Cmd) {
 		}
 
 		// a click away from a question cancels it, like any key the question doesn't name
-		if w.model.Question() != "" {
+		if w.question() != "" {
+			w.quitting = false
 			if w.choosing() {
 				return w.act(w.menuKeyAt(msg.X, msg.Y))
 			}
@@ -213,6 +216,15 @@ func (w Wrapper) update(msg tea.Msg) (Wrapper, tea.Cmd) {
 
 		k := msg.String()
 		w.unknown = ""
+		if w.quitting {
+			w.quitting = false
+			if keys.Common.Confirm.Matches(k) {
+				return w, tea.Quit
+			}
+
+			return w, nil
+		}
+
 		if w.help {
 			switch {
 			case keys.Navigation.Help.Matches(k) || keys.Common.Cancel.Matches(k):
@@ -237,7 +249,7 @@ func (w Wrapper) update(msg tea.Msg) (Wrapper, tea.Cmd) {
 		}
 
 		// a question takes every key, so none of them quits or moves behind it
-		if w.model.Question() != "" {
+		if w.question() != "" {
 			if w.choosing() {
 				pressed, moved := w.choose(k)
 				if moved {
@@ -271,12 +283,7 @@ func (w Wrapper) update(msg tea.Msg) (Wrapper, tea.Cmd) {
 func (w Wrapper) press(k string) (Wrapper, tea.Cmd) {
 	switch {
 	case keys.Navigation.Quit.Matches(k):
-		// quitting is likely a slip while the screen has typed text. ctrl+c still quits.
-		if w.model.Unsaved() {
-			return w, nil
-		}
-
-		return w, tea.Quit
+		return w.quit()
 	case keys.Navigation.Help.Matches(k):
 		w.help, w.helpOffset = true, 0
 		return w, nil
@@ -304,11 +311,30 @@ func (w Wrapper) press(k string) (Wrapper, tea.Cmd) {
 	return w.act(k)
 }
 
+// quit quits, or asks first when that loses typed text. ctrl+c never asks.
+func (w Wrapper) quit() (Wrapper, tea.Cmd) {
+	if w.model.Unsaved() {
+		w.quitting = true
+		return w, nil
+	}
+
+	return w, tea.Quit
+}
+
 // known reports whether k does something on the current screen. esc always counts, even when nothing is open to close.
 func (w Wrapper) known(k string) bool {
 	return k == "esc" || slices.ContainsFunc(append(w.navigationKeys(), w.keys()...), func(binding key.Binding) bool {
 		return slices.Contains(binding.Keys(), k)
 	})
+}
+
+// question returns what the app or the current screen asks to confirm, or "".
+func (w Wrapper) question() string {
+	if w.quitting {
+		return "Quit and lose what you wrote?"
+	}
+
+	return w.model.Question()
 }
 
 // act sends key k to the actions of the current screen.
@@ -320,6 +346,10 @@ func (w Wrapper) act(k string) (Wrapper, tea.Cmd) {
 
 // keys returns key bindings currently offered by the router.
 func (w Wrapper) keys() []key.Binding {
+	if w.quitting {
+		return []key.Binding{keys.Bind("quit", keys.Common.Confirm), keys.Bind("cancel", keys.Common.Cancel)}
+	}
+
 	return w.model.Keys()
 }
 
@@ -412,9 +442,7 @@ func (w Wrapper) helpKeys() []helpSection {
 		app = append(app, keys.Hint("switch tabs, press again for the first view", tabs[0].Key()+"-"+tabs[len(tabs)-1].Key()))
 	}
 
-	if !w.model.Unsaved() {
-		app = append(app, keys.Bind("quit", keys.Navigation.Quit))
-	}
+	app = append(app, keys.Bind("quit", keys.Navigation.Quit))
 
 	// navigation handles the moves itself, so these bindings only label keys in the panel
 	return []helpSection{
@@ -536,7 +564,7 @@ func (w Wrapper) footer() string {
 	switch {
 	case w.help:
 		hints = renderKeys([]key.Binding{keys.Hint("close", keys.Navigation.Help.Key()+" / "+keys.Common.Cancel.Key())}, room, 1)
-	case w.model.Question() != "":
+	case w.question() != "":
 		// the question shows its own keys
 	case w.pending != "":
 		// a pending sequence has no timeout, as in vim, so the footer shows what completes it
@@ -601,7 +629,7 @@ func (w Wrapper) content() string {
 	}
 
 	content = ui.Clip(ui.SplitConjuncts(content), w.width, height)
-	if w.model.Question() != "" {
+	if w.question() != "" {
 		box := w.questionView()
 		if w.choosing() {
 			box = w.menuView()
@@ -623,7 +651,7 @@ func (w Wrapper) float(content, box string, top int) string {
 // questionView renders what the current screen asks, with the keys that answer it on as many lines as they take.
 func (w Wrapper) questionView() string {
 	width := min(w.width-6, 60)
-	lines := []string{lipgloss.NewStyle().Width(width).Render(w.model.Question()), ""}
+	lines := []string{lipgloss.NewStyle().Width(width).Render(w.question()), ""}
 	for rest := w.keys(); len(rest) > 0; {
 		n := 1
 		for n < len(rest) && renderKeys(rest[:n+1], width, -1) != renderKeys(rest[:n], width, -1) {
@@ -635,7 +663,7 @@ func (w Wrapper) questionView() string {
 	}
 
 	color := ui.ColorDanger
-	if w.model.Harmless() {
+	if !w.quitting && w.model.Harmless() {
 		color = ui.ColorPrimary
 	}
 

@@ -415,9 +415,9 @@ func (s Screen) Typing() bool {
 	return s.composing && !s.previewing && !s.confirmDiscard && !s.confirmThread && !s.menu || s.content.filter.Typing()
 }
 
-// Unsaved reports whether the composer is open.
+// Unsaved reports whether the composer has a draft, or changes to a post.
 func (s Screen) Unsaved() bool {
-	return s.composing
+	return s.composing && s.editing != nil || s.editing == nil && s.content.field.Value() != ""
 }
 
 // Badge returns the number of new posts for the tab, empty when there are none.
