@@ -353,13 +353,13 @@ func (w Wrapper) quit() (Wrapper, tea.Cmd) {
 
 // leave quits once the screens have nothing left to send. What still waits for an undo goes out now.
 func (w Wrapper) leave() (Wrapper, tea.Cmd) {
+	var cmd tea.Cmd
+	w.model, cmd = w.model.Update(router.BroadcastMsg{Inner: screen.FlushMsg{}})
 	if !w.model.Sending() {
 		return w, tea.Quit
 	}
 
 	w.leaving = true
-	var cmd tea.Cmd
-	w.model, cmd = w.model.Update(router.BroadcastMsg{Inner: screen.FlushMsg{}})
 	return w, cmd
 }
 

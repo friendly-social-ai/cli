@@ -35,7 +35,7 @@ type PollMsg struct{}
 // SelfMsg reaches every screen when the profile of the logged in user loads or changes.
 type SelfMsg struct{ Self *sdk.UserDetails }
 
-// FlushMsg reaches every screen when the user quits, to send now what waits for an undo.
+// FlushMsg reaches every screen when the user quits, to save drafts and send now what waits for an undo.
 type FlushMsg struct{}
 
 // SentMsg reports that something the screen From was sending is on the server, or failed with Err.

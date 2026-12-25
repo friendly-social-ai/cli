@@ -71,6 +71,7 @@ func (s *Screen) queue(o outgoing, rich sdk.RichDetails) tea.Cmd {
 	o.post.Type, o.post.Id, o.post.Instant = "plain", sdk.NewCommunityPostId(-s.queued), time.Now()
 	o.post.Rich, o.post.Owner = &rich, owner
 	s.outbox = append(s.outbox, o)
+	s.saveDraft(o.draft())
 	s.refresh()
 
 	what := "sending"
@@ -167,10 +168,11 @@ func (s *Screen) restoreDraft(o outgoing) {
 	s.private = s.private || o.post.Private
 	if s.composing && s.editing == nil && s.drafting == id {
 		s.setDraft(before(rich, s.draft()))
-		return
+	} else {
+		s.drafts[id] = before(rich, s.drafts[id])
 	}
 
-	s.drafts[id] = before(rich, s.drafts[id])
+	s.saveDraft(id)
 }
 
 // before returns first with the text of second after it. The entities of second get new ids, since both count from 0.
@@ -207,6 +209,7 @@ func (s *Screen) sent(msg sentMsg) tea.Cmd {
 		return tea.Batch(done, s.peek())
 	}
 
+	s.saveDraft(o.draft())
 	post := o.post
 	post.Id, post.AccessHash, post.Instant = msg.posted.Id, msg.posted.AccessHash, msg.posted.Instant
 	what, reply := "reply sent", sdk.CommunityPostReply{Type: "single", Post: &post}

@@ -31,8 +31,8 @@ delete = []               # unbinds the action
 - Keys the composer and forms use while you type must not be text, so pick one with `ctrl` or `alt`. The composer's `cancel` works only in normal mode, so `esc` leaves insert mode first.
 - If your keymap gives `:`, `ctrl+k`, `+`, `ctrl+s`, `J`, `K` or `z` to another action on the same screen, the default
   action loses that key. These defaults are newer than the others.
-- `ctrl+c` always quits. `quit` asks first when you would lose something you wrote. Both keys wait until
-  everything you sent is on the server. Press `ctrl+c` again to quit without waiting.
+- `ctrl+c` always quits. `quit` asks first when you would lose something you wrote, like changes to a post. The app
+  saves drafts. Both keys wait until everything you sent is on the server. Press `ctrl+c` again to quit without waiting.
 
 A file with mistakes stops the app before it starts and lists every mistake. Examples are a key used twice on one
 screen, or a screen key that a navigation key would take first. Nothing from the file applies until you fix it.

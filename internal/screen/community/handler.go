@@ -221,6 +221,8 @@ type Screen struct {
 	// draft in the composer.
 	drafts   map[sdk.CommunityPostId]sdk.RichDetails
 	drafting sdk.CommunityPostId
+	// saving is true while typed text waits to be saved
+	saving bool
 	// loaded tells that the details of the opened post arrived
 	loaded bool
 	// suggestion is the chosen shortcode, mention or path completion. hidden is the query, with its : or @, that esc hid
@@ -1286,6 +1288,7 @@ func (s *Screen) keepDraft() {
 	}
 
 	s.drafts[s.drafting] = s.draft()
+	s.saveDraft(s.drafting)
 }
 
 // forgetDraft drops the kept draft with id. Only a new post can be private, so dropping its draft resets private.
@@ -1294,6 +1297,8 @@ func (s *Screen) forgetDraft(id sdk.CommunityPostId) {
 	if id == (sdk.CommunityPostId{}) {
 		s.private = false
 	}
+
+	s.saveDraft(id)
 }
 
 // closeComposer hides the composer. Its draft stays for the next one, except for an edit.
@@ -1372,8 +1377,14 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		return s, tea.Batch(raw(placed.String()), peek)
 	case auth.LogoutMsg:
 		var sending tea.Cmd
-		if !msg.Expired {
-			sending = s.flush()
+		if s.user != nil {
+			// drafts wait for the user to log in again after the session expired
+			if msg.Expired {
+				s.saveComposer()
+			} else {
+				logged(remove(draftFile(s.user, "*")))
+				sending = s.flush()
+			}
 		}
 
 		s.user, s.self, s.outbox = nil, nil, nil
@@ -1398,7 +1409,12 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case auth.LoginMsg:
 		s.user = msg.User
 		s.mode = modeList
+		s.loadSaved()
 		return s, s.loadList(nil)
+	case saveDraftMsg:
+		s.saving = false
+		s.saveComposer()
+		return s, nil
 	case screen.MinuteMsg, screen.FacesMsg:
 		// rebuilt items show fresh relative times and avatars
 		s.refresh()
@@ -1855,6 +1871,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 
 		return s, s.send(i)
 	case screen.FlushMsg:
+		s.saveComposer()
 		return s, s.flush()
 	case sentMsg:
 		return s, s.sent(msg)
@@ -2027,10 +2044,14 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		}
 
 		// typing a different shortcode or mention chooses its first suggestion again
-		typed := s.typedQuery()
+		typed, text := s.typedQuery(), s.content.field.Value()
 		_, cmd := s.content.field.Update(msg)
 		if s.typedQuery() != typed {
 			s.suggestion = 0
+		}
+
+		if s.content.field.Value() != text {
+			cmd = tea.Batch(cmd, s.saveSoon())
 		}
 
 		return s, cmd

@@ -486,9 +486,9 @@ func (s Screen) Typing() bool {
 	return s.composing && !s.previewing && !s.confirmDiscard && !s.confirmThread && !s.menu || s.content.filter.Typing()
 }
 
-// Unsaved reports whether there are drafts, or changes to a post.
+// Unsaved reports whether there are changes to a post. Drafts are saved.
 func (s Screen) Unsaved() bool {
-	return len(s.drafts) > 0 || s.edited() || s.composing && s.editing == nil && s.content.field.Value() != ""
+	return s.edited()
 }
 
 // Badge returns the number of new posts for the tab, empty when there are none.
