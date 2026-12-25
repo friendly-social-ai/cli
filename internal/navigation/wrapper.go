@@ -13,6 +13,7 @@ import (
 	"git.getfriend.ly/ai/cli/internal/keys"
 	"git.getfriend.ly/ai/cli/internal/logging"
 	"git.getfriend.ly/ai/cli/internal/router"
+	"git.getfriend.ly/ai/cli/internal/screen"
 	"git.getfriend.ly/ai/cli/internal/ui"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -210,9 +211,7 @@ func (w Wrapper) update(msg tea.Msg) (Wrapper, tea.Cmd) {
 
 		if w.typing {
 			if isShortcut(msg, w.keys()) {
-				var cmd tea.Cmd
-				w.model, cmd = w.model.Update(ui.ActionMsg{Keys: k})
-				return w, cmd
+				return w.act(k)
 			}
 
 			break
@@ -227,55 +226,51 @@ func (w Wrapper) update(msg tea.Msg) (Wrapper, tea.Cmd) {
 			return w, nil
 		}
 
-		switch {
-		case keys.Navigation.Quit.Matches(k):
-			// quitting is likely a slip while the screen has typed text. ctrl+c still quits.
-			if w.model.Unsaved() {
-				return w, nil
-			}
-
-			return w, tea.Quit
-		case keys.Navigation.Help.Matches(k):
-			w.help, w.helpOffset = true, 0
-			return w, nil
-		case keys.Navigation.Open.Matches(k):
-			return w, func() tea.Msg {
-				return ui.InteractMsg{}
-			}
-		case keys.Navigation.Down.Matches(k):
-			return w, func() tea.Msg {
-				return ui.MoveMsg{Direction: ui.DirectionDown}
-			}
-		case keys.Navigation.Up.Matches(k):
-			return w, func() tea.Msg {
-				return ui.MoveMsg{Direction: ui.DirectionUp}
-			}
-		case keys.Navigation.First.Matches(k):
-			return w, func() tea.Msg {
-				return ui.JumpMsg{Direction: ui.DirectionUp}
-			}
-		case keys.Navigation.Last.Matches(k):
-			return w, func() tea.Msg {
-				return ui.JumpMsg{Direction: ui.DirectionDown}
-			}
-		case keys.Navigation.HalfPageDown.Matches(k):
-			return w, func() tea.Msg {
-				return ui.ScrollMsg{Direction: ui.DirectionDown}
-			}
-		case keys.Navigation.HalfPageUp.Matches(k):
-			return w, func() tea.Msg {
-				return ui.ScrollMsg{Direction: ui.DirectionUp}
-			}
-		}
-
-		// remaining keys are screen actions, like back. Raw keys reach the model only while typing.
-		var cmd tea.Cmd
-		w.model, cmd = w.model.Update(ui.ActionMsg{Keys: k})
-		return w, cmd
+		return w.press(k)
 	}
 
 	var cmd tea.Cmd
 	w.model, cmd = w.model.Update(msg)
+	return w, cmd
+}
+
+// press does what key or sequence k does outside of typing.
+func (w Wrapper) press(k string) (Wrapper, tea.Cmd) {
+	switch {
+	case keys.Navigation.Quit.Matches(k):
+		// quitting is likely a slip while the screen has typed text. ctrl+c still quits.
+		if w.model.Unsaved() {
+			return w, nil
+		}
+
+		return w, tea.Quit
+	case keys.Navigation.Help.Matches(k):
+		w.help, w.helpOffset = true, 0
+		return w, nil
+	case keys.Navigation.Open.Matches(k):
+		return w, screen.Send(ui.InteractMsg{})
+	case keys.Navigation.Down.Matches(k):
+		return w, screen.Send(ui.MoveMsg{Direction: ui.DirectionDown})
+	case keys.Navigation.Up.Matches(k):
+		return w, screen.Send(ui.MoveMsg{Direction: ui.DirectionUp})
+	case keys.Navigation.First.Matches(k):
+		return w, screen.Send(ui.JumpMsg{Direction: ui.DirectionUp})
+	case keys.Navigation.Last.Matches(k):
+		return w, screen.Send(ui.JumpMsg{Direction: ui.DirectionDown})
+	case keys.Navigation.HalfPageDown.Matches(k):
+		return w, screen.Send(ui.ScrollMsg{Direction: ui.DirectionDown})
+	case keys.Navigation.HalfPageUp.Matches(k):
+		return w, screen.Send(ui.ScrollMsg{Direction: ui.DirectionUp})
+	}
+
+	// remaining keys are screen actions, like back. Raw keys reach the model only while typing.
+	return w.act(k)
+}
+
+// act sends key k to the actions of the current screen.
+func (w Wrapper) act(k string) (Wrapper, tea.Cmd) {
+	var cmd tea.Cmd
+	w.model, cmd = w.model.Update(ui.ActionMsg{Keys: k})
 	return w, cmd
 }
 
