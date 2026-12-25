@@ -46,10 +46,10 @@ func (s *Status) Busy(text string) {
 	s.gen++
 }
 
-// Notice shows text muted for a few seconds. The command it returns clears the text then, unless something else
+// Notice tells for a few seconds that something worked. The command it returns clears the text then, unless something else
 // replaced it.
 func (s *Status) Notice(text string) tea.Cmd {
-	s.Set(MutedStyle.Render(text))
+	s.Set(AccentStyle.Render("✓ ") + MutedStyle.Render(text))
 	gen := s.gen
 	return tea.Tick(noticeTime, func(time.Time) tea.Msg {
 		return ExpireMsg{status: s, gen: gen}
