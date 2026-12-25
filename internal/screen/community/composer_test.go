@@ -142,6 +142,24 @@ func TestUploads(t *testing.T) {
 	}
 }
 
+func TestEnterOpensTypedFolder(t *testing.T) {
+	model, _ := online(t, nil)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if err := os.Mkdir(filepath.Join(home, "empty"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	model, _ = model.Update(newPostMsg{})
+	model, _ = model.Update(attachMsg{})
+	model, _ = model.Update(tea.PasteMsg{Content: "empty" + string(filepath.Separator)})
+	model, _ = model.Update(attachDoneMsg{})
+	if shows(model, "[image 1]") || !shows(model, "attach image") {
+		t.Error("enter on an empty folder uploads it")
+	}
+}
+
 func TestUndoBringsBackText(t *testing.T) {
 	model, _ := online(t, nil)
 	model, _ = write(model, "too soon").Update(submitMsg{})

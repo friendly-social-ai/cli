@@ -122,7 +122,7 @@ func (s Screen) actions() []ui.Action {
 
 	if s.attaching {
 		desc := "attach"
-		if strings.HasSuffix(s.promptPath(), "/") {
+		if dir, name := imagefile.Split(s.promptPath()); dir != "" && name == "" {
 			desc = "open"
 		}
 

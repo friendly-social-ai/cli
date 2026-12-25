@@ -1859,12 +1859,13 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case attachDoneMsg:
 		// enter on a directory opens it
 		path := s.promptPath()
-		if strings.HasSuffix(path, "/") {
+		dir, name := imagefile.Split(path)
+		if dir != "" && name == "" {
 			s.completePath()
 			return s, nil
 		}
 
-		if dir, _ := imagefile.Split(path); dir != "" {
+		if dir != "" {
 			s.attachDir = dir
 		}
 
