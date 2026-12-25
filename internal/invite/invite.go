@@ -48,6 +48,15 @@ func (i *Invite) Accept(client *sdk.Client, user *sdk.Authorization) error {
 	return err
 }
 
+// Check tells what is wrong with a typed link, or "" when nothing is.
+func Check(link string) string {
+	if _, err := parse(link); err != nil {
+		return errInvalid.Error()
+	}
+
+	return ""
+}
+
 // Question asks to add the owner, with their description and interests.
 func (i *Invite) Question() string {
 	interests := make([]string, len(i.Owner.Interests.Value()))

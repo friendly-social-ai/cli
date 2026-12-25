@@ -65,8 +65,10 @@ func New(service *Service) Screen {
 	}
 
 	result.content.field.email = ui.FormField("email", 2048)
+	result.content.field.email.Check = screen.CheckEmail
 	result.content.field.email.Raw().Placeholder = "you@example.com"
 	result.content.field.code = ui.FormField("code", 8)
+	result.content.field.code.Check = screen.CheckCode
 	result.content.field.code.Raw().Placeholder = "8 digits from the email"
 
 	result.content.fields = []*ui.Field{
@@ -171,6 +173,15 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		}
 	case nextMsg:
 		sending := s.content.list.Cursor() == 0
+		fields := s.content.fields
+		if sending {
+			fields = fields[:1]
+		}
+
+		if i := ui.Invalid(fields); i >= 0 {
+			return s, s.content.list.SelectFocused(i)
+		}
+
 		s.waiting = true
 		s.content.list.Update(ui.UnfocusMsg{})
 		if sending {

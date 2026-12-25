@@ -13,6 +13,10 @@ type Field struct {
 	input *textinput.Model
 	// Title shows in the top border.
 	Title string
+	// Check tells what is wrong with the text, or "" when nothing is. problem is what it told last, which shows after
+	// the title until the text changes.
+	Check   func(text string) string
+	problem string
 }
 
 // NewField creates new Field based on provided textinput.Model.
@@ -35,17 +39,50 @@ func (f *Field) Update(msg tea.Msg) (Component, tea.Cmd) {
 		return f, f.input.Focus()
 	case UnfocusMsg:
 		f.input.Blur()
+		// an empty field shows no problem until the user submits the form
+		if f.Value() != "" {
+			f.Valid()
+		}
+
 		return f, nil
 	}
 
+	before := f.Value()
 	model, cmd := f.input.Update(msg)
 	*f.input = model
+	if f.Value() != before {
+		f.problem = ""
+	}
+
 	return f, cmd
+}
+
+// Valid checks the text and shows what is wrong with it.
+func (f *Field) Valid() bool {
+	f.problem = ""
+	if f.Check != nil {
+		f.problem = f.Check(f.Value())
+	}
+
+	return f.problem == ""
 }
 
 // Set replaces the text.
 func (f *Field) Set(text string) {
 	f.input.SetValue(text)
+	f.problem = ""
+}
+
+// Invalid checks fields and returns the index of the first one with a problem, or -1.
+func Invalid(fields []*Field) int {
+	first := -1
+	for i, field := range fields {
+		if !field.Valid() && first < 0 {
+			first = i
+		}
+	}
+
+	return first
 }
 
 // View renders the input in a box. The title shows the length of the text once it gets close to the limit.
@@ -55,7 +92,10 @@ func (f *Field) View() string {
 		title += fmt.Sprintf(" · %d / %d", n, limit)
 	}
 
-	if f.input.Focused() {
+	switch {
+	case f.problem != "":
+		return Box(DangerStyle.Render(title+" · "+f.problem), InputView(*f.input), ColorDanger)
+	case f.input.Focused():
 		return Box(AccentStyle.Render(title), InputView(*f.input), ColorPrimary)
 	}
 

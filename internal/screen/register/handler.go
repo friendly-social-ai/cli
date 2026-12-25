@@ -52,6 +52,9 @@ func New(service *Service) Screen {
 	result.content.field.interests = ui.FormField("interests, separated by commas (optional)", 0)
 	result.content.field.social = ui.FormField("social link (optional)", 1024)
 
+	result.content.field.nickname.Check = screen.CheckNickname
+	result.content.field.description.Check = screen.CheckDescription
+	result.content.field.interests.Check = screen.CheckInterests
 	result.content.field.interests.Raw().Placeholder = "go, climbing, coffee"
 
 	result.content.fields = []*ui.Field{
@@ -144,7 +147,15 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		}
 	case nextMsg:
 		if cursor := s.content.list.Cursor(); cursor < len(s.content.fields)-1 {
-			return s, s.content.list.SelectFocused(cursor + 1)
+			if s.content.fields[cursor].Valid() {
+				cursor++
+			}
+
+			return s, s.content.list.SelectFocused(cursor)
+		}
+
+		if i := ui.Invalid(s.content.fields); i >= 0 {
+			return s, s.content.list.SelectFocused(i)
 		}
 
 		s.submitting = true

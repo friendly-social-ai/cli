@@ -188,6 +188,9 @@ func New(service *Service, faces *person.Faces) Screen {
 	result.content.field.description = ui.FormField("description", 10240)
 	result.content.field.interests = ui.FormField("interests", 0)
 	result.content.field.social = ui.FormField("social link", 1024)
+	result.content.field.nickname.Check = screen.CheckNickname
+	result.content.field.description.Check = screen.CheckDescription
+	result.content.field.interests.Check = screen.CheckInterests
 	result.content.fields = []*ui.Field{
 		result.content.field.nickname,
 		result.content.field.description,
@@ -404,6 +407,10 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.content.status.Set("")
 		return s, nil
 	case saveMsg:
+		if i := ui.Invalid(s.content.fields); i >= 0 {
+			return s, s.content.list.SelectFocused(i)
+		}
+
 		s.saving = true
 		s.content.list.Update(ui.UnfocusMsg{})
 		return s, s.save()
@@ -460,6 +467,10 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		if s.prompt == promptEmail && strings.TrimSpace(s.content.prompt.Value()) == s.email() {
 			s.stopPrompt()
 			return s, s.content.status.Notice("email already linked")
+		}
+
+		if !s.content.prompt.Valid() {
+			return s, nil
 		}
 
 		s.sending = true
@@ -829,10 +840,13 @@ func (s *Screen) ask(p prompt) tea.Cmd {
 	switch p {
 	case promptInvite:
 		field.Title, input.Placeholder, input.CharLimit = "invite link", "link or token", 0
+		field.Check = invite.Check
 	case promptEmail:
 		field.Title, input.Placeholder, input.CharLimit = "email", "you@example.com", 2048
+		field.Check = screen.CheckEmail
 	case promptCode:
 		field.Title, input.Placeholder, input.CharLimit = "code", "8 digits from the email", 8
+		field.Check = screen.CheckCode
 	}
 
 	s.prompt = p

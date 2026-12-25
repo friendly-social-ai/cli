@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"git.getfriend.ly/ai/cli/internal/screen"
 	"git.getfriend.ly/ai/cli/internal/screen/auth"
 	sdk "git.getfriend.ly/ai/golang-sdk"
 )
@@ -50,24 +51,12 @@ func (s *Service) edit(user *sdk.Authorization, self *sdk.UserDetails, nickname,
 	opts := appendIf(nil, newNickname.Value() != self.Nickname.Value(), sdk.EditNicknameOption(newNickname))
 	opts = appendIf(opts, newDescription.Value() != self.Description.Value(), sdk.EditDescriptionOption(newDescription))
 
-	var interestsSlice []sdk.Interest
-	if strings.TrimSpace(interests) != "" {
-		for interestStr := range strings.SplitSeq(interests, ",") {
-			interest, err := sdk.NewInterest(strings.TrimSpace(interestStr))
-			if err != nil {
-				return fmt.Errorf("profile: failed to create interest: %w", err)
-			}
-
-			interestsSlice = append(interestsSlice, interest)
-		}
-	}
-
-	newInterests, err := sdk.NewInterests(interestsSlice...)
+	newInterests, err := screen.Interests(interests)
 	if err != nil {
 		return fmt.Errorf("profile: failed to create interests: %w", err)
 	}
 
-	sameInterests := slices.EqualFunc(interestsSlice, self.Interests.Value(), func(a, b sdk.Interest) bool {
+	sameInterests := slices.EqualFunc(newInterests.Value(), self.Interests.Value(), func(a, b sdk.Interest) bool {
 		return a.Value() == b.Value()
 	})
 	opts = appendIf(opts, !sameInterests, sdk.EditInterestsOption(newInterests))

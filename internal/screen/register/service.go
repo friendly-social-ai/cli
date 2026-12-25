@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"git.getfriend.ly/ai/cli/internal/screen"
 	"git.getfriend.ly/ai/cli/internal/screen/auth"
 	sdk "git.getfriend.ly/ai/golang-sdk"
 )
@@ -33,19 +34,7 @@ func (s *Service) register(nicknameString, descriptionString, interestsString, s
 	}
 
 	// interests are optional, as on the web
-	var interestsSlice []sdk.Interest
-	if strings.TrimSpace(interestsString) != "" {
-		for interestStr := range strings.SplitSeq(interestsString, ",") {
-			interest, err := sdk.NewInterest(strings.TrimSpace(interestStr))
-			if err != nil {
-				return nil, fmt.Errorf("register: failed to create interest: %w", err)
-			}
-
-			interestsSlice = append(interestsSlice, interest)
-		}
-	}
-
-	interests, err := sdk.NewInterests(interestsSlice...)
+	interests, err := screen.Interests(interestsString)
 	if err != nil {
 		return nil, fmt.Errorf("register: failed to create interests: %w", err)
 	}
