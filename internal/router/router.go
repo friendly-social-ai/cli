@@ -133,7 +133,7 @@ func (r Router) loading() bool {
 func (r Router) status() string {
 	status := r.screens[r.current].Status()
 	switch {
-	case status == nil || status.Value() == "":
+	case status == nil || status.Value() == "" || status.Loading() && !status.Slow():
 		return ""
 	case status.Loading():
 		return r.spinner.View() + " " + ui.MutedStyle.Render(status.Value())
