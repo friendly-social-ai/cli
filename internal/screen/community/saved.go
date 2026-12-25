@@ -41,6 +41,10 @@ func savedPath(name string) (string, error) {
 	return filepath.Join(dir, "friendly", name), nil
 }
 
+func feedFile(user *sdk.Authorization) string {
+	return fmt.Sprintf("feed-%d.json", user.Id.Value())
+}
+
 func draftFile(user *sdk.Authorization, post string) string {
 	return fmt.Sprintf("draft-%d-%s.json", user.Id.Value(), post)
 }
@@ -131,7 +135,7 @@ func logged(err error) {
 	}
 }
 
-// loadSaved brings back the drafts from the last run.
+// loadSaved brings back the drafts and the first page of the feed from the last run.
 func (s *Screen) loadSaved() {
 	paths, err := matching(draftFile(s.user, "*"))
 	logged(err)
@@ -144,6 +148,18 @@ func (s *Screen) loadSaved() {
 
 		s.drafts[saved.Post] = saved.Rich
 		s.private = s.private || saved.Private
+	}
+
+	var page sdk.Cursor[sdk.CommunityPost]
+	logged(load(feedFile(s.user), &page))
+	s.posts, s.next = page.Data, page.NextId
+	s.content.feed.Reset(s.feedItems()...)
+}
+
+// saveFeed keeps the first page of the feed for the next start.
+func (s Screen) saveFeed(page *sdk.Cursor[sdk.CommunityPost]) {
+	if s.user != nil {
+		logged(save(feedFile(s.user), page))
 	}
 }
 

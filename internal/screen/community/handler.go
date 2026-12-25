@@ -1378,6 +1378,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case auth.LogoutMsg:
 		var sending tea.Cmd
 		if s.user != nil {
+			logged(remove(feedFile(s.user)))
 			// drafts wait for the user to log in again after the session expired
 			if msg.Expired {
 				s.saveComposer()
@@ -1410,7 +1411,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.user = msg.User
 		s.mode = modeList
 		s.loadSaved()
-		return s, s.loadList(nil)
+		return s, tea.Batch(s.peek(), s.loadList(nil))
 	case saveDraftMsg:
 		s.saving = false
 		s.saveComposer()
@@ -1454,6 +1455,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			}
 		}
 
+		s.saveFeed(msg.page)
 		s.content.feed.Set(s.feedItems()...)
 		return s, peek
 	case restedMsg:
@@ -1887,6 +1889,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			return s, nil
 		}
 
+		s.saveFeed(msg.page)
 		s.merge(msg.page)
 		clear(s.peeks)
 		return s, s.peek()
