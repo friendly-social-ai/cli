@@ -28,6 +28,8 @@ var tabs = []struct {
 // Router orchestrates multiple screens.
 type Router struct {
 	current screen.Type
+	// tab is the last tab shown. It stays highlighted while a user profile covers it.
+	tab     screen.Type
 	screens map[screen.Type]screen.Model
 	// refresh is the time between screen.PollMsg, zero for none
 	refresh time.Duration
@@ -50,6 +52,7 @@ func NewRouter(models []screen.Model, refresh time.Duration) Router {
 
 	return Router{
 		current: models[0].ID(),
+		tab:     tabs[0].screen,
 		screens: screens,
 		refresh: refresh,
 		spinner: spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(ui.AccentStyle)),
@@ -254,14 +257,23 @@ func (r Router) show(next screen.Type) (Router, tea.Cmd) {
 	}
 
 	r.current = next
+	if r.isTab(next) {
+		r.tab = next
+	}
+
 	r, shown := r.target(next, screen.ShownMsg{})
 	return r, tea.Batch(hidden, shown)
 }
 
-// OnTab reports whether the current screen is one of tabs, which digit keys switch.
+// OnTab reports whether tabs show and digit keys switch them, which is on a tab and on a user profile.
 func (r Router) OnTab() bool {
+	return r.isTab(r.current) || r.current == screen.TypeUser
+}
+
+// isTab reports whether t is one of tabs.
+func (r Router) isTab(t screen.Type) bool {
 	for _, tab := range tabs {
-		if tab.screen == r.current {
+		if tab.screen == t {
 			return true
 		}
 	}
@@ -329,7 +341,7 @@ func (r Router) tabLabels() []string {
 	for i, tab := range tabs {
 		k := keys.Navigation.Tabs[i].Key()
 		label := ui.MutedStyle.Render(k + " " + tab.title)
-		if tab.screen == r.current {
+		if tab.screen == r.tab {
 			label = ui.MutedStyle.Render(k+" ") + ui.AccentStyle.Render(tab.title)
 		}
 
