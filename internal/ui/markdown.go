@@ -41,7 +41,11 @@ func NewMarkdown() *Markdown {
 	primary, muted := palette.primary, palette.muted
 	style.Heading.Color = &primary
 	style.H1.Color, style.H1.BackgroundColor = &primary, nil
-	style.H1.Prefix, style.H1.Suffix = "# ", ""
+	style.H1.Suffix = ""
+	// color and bold set headings apart, so they don't show their marks
+	for _, heading := range []*ansi.StyleBlock{&style.H1, &style.H2, &style.H3, &style.H4, &style.H5, &style.H6} {
+		heading.Prefix = ""
+	}
 	style.LinkText.Color = &primary
 	style.Link.Color = &muted
 
