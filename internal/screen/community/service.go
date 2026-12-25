@@ -283,6 +283,11 @@ func clipboardImage() (string, error) {
 	return f.Name(), nil
 }
 
+// openedDir returns the folder of the images that saveImage saves.
+func openedDir() string {
+	return filepath.Join(os.TempDir(), "friendly-images")
+}
+
 // saveImage downloads image at url into a temporary file named with its real extension and returns its path.
 // Server sends images without content type, so opening their URL makes browsers download a file instead.
 func (s *Service) saveImage(url string) (string, error) {
@@ -296,7 +301,7 @@ func (s *Service) saveImage(url string) (string, error) {
 		return "", fmt.Errorf("failed to decode image: %w", err)
 	}
 
-	dir := filepath.Join(os.TempDir(), "friendly-images")
+	dir := openedDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("failed to save image: %w", err)
 	}

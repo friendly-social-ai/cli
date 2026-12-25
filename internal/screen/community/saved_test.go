@@ -1,6 +1,10 @@
 package community
 
 import (
+	"errors"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,6 +43,7 @@ func setCache(t *testing.T) string {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("TMPDIR", t.TempDir())
 	dir, err := os.UserCacheDir()
 	if err != nil {
 		t.Fatal(err)
@@ -64,6 +69,13 @@ func TestDraftSurvivesQuitting(t *testing.T) {
 
 func TestLogoutDeletesSavedData(t *testing.T) {
 	dir := setCache(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeImage(w) }))
+	defer server.Close()
+	opened, err := NewService(nil).saveImage(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	model, _ := write(start(1), "secret").Update(screen.FlushMsg{})
 	if files, _ := os.ReadDir(dir); len(files) == 0 {
 		t.Fatal("nothing saved before the logout")
@@ -72,6 +84,10 @@ func TestLogoutDeletesSavedData(t *testing.T) {
 	model.Update(auth.LogoutMsg{})
 	if files, _ := os.ReadDir(dir); len(files) != 0 {
 		t.Errorf("logout left %v", files)
+	}
+
+	if _, err := os.Stat(opened); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("logout left the opened image: %v", err)
 	}
 }
 

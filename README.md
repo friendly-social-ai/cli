@@ -78,7 +78,7 @@ make run
   notifications off.
 - The app keeps one draft for a new post and one for each post you reply to, also after you quit.
 - The feed of the last run shows while the new one loads. The app saves it and the drafts in the `friendly` folder of
-  your user cache folder. Logging out deletes both.
+  your user cache folder. Logging out deletes both, and the images you opened from posts.
 - Pasting an image reads the clipboard with `osascript` on macOS, `powershell` on Windows, and `wl-paste` or `xclip` on
   Linux.
 - Emoji shortcode supports

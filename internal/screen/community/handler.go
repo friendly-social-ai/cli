@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"log/slog"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -1453,6 +1454,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		var sending tea.Cmd
 		if s.user != nil {
 			logged(remove(feedFile(s.user)))
+			logged(os.RemoveAll(openedDir()))
 			// drafts wait for the user to log in again after the session expired
 			if msg.Expired {
 				s.saveComposer()
