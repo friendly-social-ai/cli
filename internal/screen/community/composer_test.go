@@ -166,3 +166,24 @@ func TestMentionReachesServer(t *testing.T) {
 		t.Errorf("posted %q without the mention", body)
 	}
 }
+
+func TestNextAccountSeesNoFriends(t *testing.T) {
+	model, _ := online(t, map[string]string{"/network/details": kim})
+	model, friends := model.Update(newPostMsg{})
+	model = write(answer(model, friends), "@ki")
+	if !shows(model, "@kim") {
+		t.Fatal("no suggestion for a friend")
+	}
+
+	late := friends()
+	model, _ = model.Update(auth.LogoutMsg{})
+	model = login(model, 2)
+	if model = write(model, "@ki"); shows(model, "@kim") {
+		t.Error("the next account sees the friends of the last one")
+	}
+
+	model, _ = model.Update(late.(router.TargetMsg).Inner)
+	if shows(model, "@kim") {
+		t.Error("friends that arrive after a logout show for the next account")
+	}
+}

@@ -149,8 +149,12 @@ type (
 		// drawing is the half-block drawing of img when there are no terminal graphics, kept in rendered under key
 		drawing, key string
 	}
-	failedMsg  struct{ err error }
-	friendsMsg struct{ friends []sdk.UserDetails }
+	failedMsg struct{ err error }
+	// friendsMsg carries the friends of user
+	friendsMsg struct {
+		user    *sdk.Authorization
+		friends []sdk.UserDetails
+	}
 )
 
 // picture is an image or rendered display math of a post. img is nil when the download or render failed. A non-zero
@@ -1346,7 +1350,7 @@ func (s Screen) loadFriends() tea.Cmd {
 			return nil
 		}
 
-		return router.TargetMsg{Type: screen.TypeCommunity, Inner: friendsMsg{friends: friends}}
+		return router.TargetMsg{Type: screen.TypeCommunity, Inner: friendsMsg{user: user, friends: friends}}
 	}
 }
 
@@ -1464,7 +1468,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			}
 		}
 
-		s.user, s.self, s.outbox = nil, nil, nil
+		s.user, s.self, s.outbox, s.friends = nil, nil, nil, nil
 		s.mode = modeList
 		s.stack, s.from = nil, ""
 		s.peeked = nil
@@ -1780,7 +1784,11 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.suggestion = 0
 		return s, nil
 	case friendsMsg:
-		s.friends = msg.friends
+		// drop the friends of an account that logged out before they arrived
+		if msg.user == s.user {
+			s.friends = msg.friends
+		}
+
 		return s, nil
 	case privateMsg:
 		s.private = !s.private
