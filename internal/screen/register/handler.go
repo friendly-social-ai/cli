@@ -54,6 +54,7 @@ func New(service *Service) Screen {
 
 	result.content.field.nickname.Check = screen.CheckNickname
 	result.content.field.description.Check = screen.CheckDescription
+	result.content.field.description.Breaks = true
 	result.content.field.interests.Check = screen.CheckInterests
 	result.content.field.interests.Raw().Placeholder = "go, climbing, coffee"
 

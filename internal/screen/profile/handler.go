@@ -190,6 +190,7 @@ func New(service *Service, faces *person.Faces) Screen {
 	result.content.field.social = ui.FormField("social link", 1024)
 	result.content.field.nickname.Check = screen.CheckNickname
 	result.content.field.description.Check = screen.CheckDescription
+	result.content.field.description.Breaks = true
 	result.content.field.interests.Check = screen.CheckInterests
 	result.content.fields = []*ui.Field{
 		result.content.field.nickname,

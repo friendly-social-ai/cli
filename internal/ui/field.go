@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"strings"
 	"unicode/utf8"
 
 	"charm.land/bubbles/v2/textinput"
@@ -17,7 +18,12 @@ type Field struct {
 	// the title until the text changes.
 	Check   func(text string) string
 	problem string
+	// Breaks keeps line breaks, which the input can't hold. It shows them as lineBreak.
+	Breaks bool
 }
+
+// lineBreak stands for a line break in a field that keeps them.
+const lineBreak = "↵"
 
 // NewField creates new Field based on provided textinput.Model.
 func NewField(input textinput.Model) *Field {
@@ -34,6 +40,11 @@ func NewField(input textinput.Model) *Field {
 }
 
 func (f *Field) Update(msg tea.Msg) (Component, tea.Cmd) {
+	if paste, ok := msg.(tea.PasteMsg); ok && f.Breaks {
+		paste.Content = strings.NewReplacer("\r\n", lineBreak, "\n", lineBreak, "\r", lineBreak).Replace(paste.Content)
+		msg = paste
+	}
+
 	switch msg.(type) {
 	case FocusMsg:
 		return f, f.input.Focus()
@@ -69,6 +80,10 @@ func (f *Field) Valid() bool {
 
 // Set replaces the text.
 func (f *Field) Set(text string) {
+	if f.Breaks {
+		text = strings.ReplaceAll(text, "\n", lineBreak)
+	}
+
 	f.input.SetValue(text)
 	f.problem = ""
 }
@@ -104,6 +119,10 @@ func (f *Field) View() string {
 
 // Value returns current filled string.
 func (f *Field) Value() string {
+	if f.Breaks {
+		return strings.ReplaceAll(f.input.Value(), lineBreak, "\n")
+	}
+
 	return f.input.Value()
 }
 
