@@ -1291,23 +1291,36 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case screen.PollMsg:
 		return s, s.poll()
 	case polledMsg:
-		// known posts take their new reply from the poll, so the dot shows without a refresh
+		// known posts update from the poll, so a new reply shows its dot without a refresh
 		known := make(map[sdk.CommunityPostId]int, len(s.posts))
 		for i, post := range s.posts {
 			known[post.Id] = i
 		}
 
 		s.fresh = 0
+		var peek tea.Cmd
 		for _, post := range msg.page.Data {
-			if i, ok := known[post.Id]; ok {
-				s.posts[i].NewUnreadId = post.NewUnreadId
-			} else {
+			i, ok := known[post.Id]
+			if !ok {
 				s.fresh++
+				continue
+			}
+
+			old := s.posts[i].NewUnreadId
+			s.posts[i] = post
+			if post.NewUnreadId == nil || old != nil && *old == *post.NewUnreadId {
+				continue
+			}
+
+			// the loaded preview misses the new reply
+			delete(s.peeks, post.Id)
+			if s.mode == modeList && s.peeked != nil && s.peeked.Post.Id == post.Id {
+				peek = s.loadPeek(post.Descriptor())
 			}
 		}
 
 		s.content.feed.Set(s.feedItems()...)
-		return s, nil
+		return s, peek
 	case restedMsg:
 		// the cursor moved on, or the user opened a post
 		if s.mode != modeList || s.peeked == nil || s.peeked.Post.Id != msg.post || s.user == nil {
