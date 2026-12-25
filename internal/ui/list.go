@@ -143,13 +143,20 @@ func (l *List) span(i int) (start, end int) {
 			start = end + l.gap
 		}
 
-		end = start + lipgloss.Height(l.items[j].View())
-		if l.headings[j] != "" {
-			end++
-		}
+		end = start + l.lines(j)
 	}
 
 	return start, end
+}
+
+// lines returns the number of lines item i takes with its heading.
+func (l *List) lines(i int) int {
+	n := lipgloss.Height(l.items[i].View())
+	if l.headings[i] != "" {
+		n++
+	}
+
+	return n
 }
 
 // total returns the number of lines all items take.
@@ -160,16 +167,21 @@ func (l *List) total() int {
 
 // at returns the item drawn on line, or the closest one before it.
 func (l *List) at(line int) int {
-	found := 0
+	end := 0
 	for i := range l.items {
-		if start, _ := l.span(i); start > line {
-			break
+		start := end
+		if i > 0 {
+			start += l.gap
 		}
 
-		found = i
+		if start > line {
+			return i - 1
+		}
+
+		end = start + l.lines(i)
 	}
 
-	return found
+	return max(len(l.items)-1, 0)
 }
 
 // step scrolls inside the selected item while it is taller than the list and has lines left in direction. It reports
