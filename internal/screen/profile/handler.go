@@ -737,7 +737,13 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		_, cmd := s.content.list.Update(msg)
 		return s, cmd
 	case s.prompt != promptNone && !s.sending:
+		before := s.content.prompt.Value()
 		_, cmd := s.content.prompt.Update(msg)
+		// the last digit confirms, so a pasted code needs no key
+		if code := s.content.prompt.Value(); s.prompt == promptCode && code != before && screen.CheckCode(code) == "" {
+			cmd = tea.Batch(cmd, screen.Send(submitMsg{}))
+		}
+
 		return s, cmd
 	case s.editing, s.prompt != promptNone, s.inviter != nil:
 		return s, nil

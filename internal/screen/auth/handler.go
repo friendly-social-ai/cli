@@ -237,7 +237,14 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		return s, nil
 	}
 
+	code := s.content.field.code
+	before := code.Value()
 	_, cmd := s.content.list.Update(msg)
+	// the last digit confirms, so a pasted code needs no key
+	if code.Value() != before && screen.CheckCode(code.Value()) == "" {
+		cmd = tea.Batch(cmd, screen.Send(nextMsg{}))
+	}
+
 	return s, cmd
 }
 
