@@ -9,7 +9,7 @@ import (
 )
 
 // renderLimit is the number of rendered texts Markdown keeps.
-const renderLimit = 512
+const renderLimit = 2048
 
 // Markdown renders markdown with glamour in the theme colors. It keeps a renderer for each wrap width and the texts it
 // rendered. Like the web, it keeps single line breaks, turns emoji shortcodes into emoji and shows LaTeX math, here as
@@ -18,6 +18,8 @@ type Markdown struct {
 	style     ansi.StyleConfig
 	renderers map[int]*glamour.TermRenderer
 	rendered  map[rendering]string
+	// older holds the texts of the last full cache that no one asked for since
+	older map[rendering]string
 }
 
 // rendering identifies a rendered text.
@@ -63,6 +65,10 @@ func (m *Markdown) Render(text string, width int) string {
 		return out
 	}
 
+	if out, ok := m.older[id]; ok {
+		return m.keep(id, out)
+	}
+
 	renderer, ok := m.renderers[width]
 	if !ok {
 		var err error
@@ -84,10 +90,16 @@ func (m *Markdown) Render(text string, width int) string {
 		return text
 	}
 
+	return m.keep(id, strings.Trim(out, "\n"))
+}
+
+// keep caches out. A full cache becomes the older one. Texts used again move to the new cache, and the next full cache
+// drops the rest.
+func (m *Markdown) keep(id rendering, out string) string {
 	if len(m.rendered) >= renderLimit {
-		clear(m.rendered)
+		m.older, m.rendered = m.rendered, make(map[rendering]string)
 	}
 
-	m.rendered[id] = strings.Trim(out, "\n")
-	return m.rendered[id]
+	m.rendered[id] = out
+	return out
 }
