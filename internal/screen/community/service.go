@@ -129,8 +129,13 @@ func (s *Service) delete(user *sdk.Authorization, id sdk.CommunityPostId) error 
 }
 
 // download fetches image at url, up to maxImageBytes.
-func (s *Service) download(url string) ([]byte, error) {
-	resp, err := s.http.Get(url)
+func (s *Service) download(ctx context.Context, url string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to download image: %w", err)
+	}
+
+	resp, err := s.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to download image: %w", err)
 	}
@@ -148,8 +153,8 @@ func (s *Service) download(url string) ([]byte, error) {
 	return data, nil
 }
 
-func (s *Service) image(url string) (image.Image, error) {
-	data, err := s.download(url)
+func (s *Service) image(ctx context.Context, url string) (image.Image, error) {
+	data, err := s.download(ctx, url)
 	if err != nil {
 		return nil, err
 	}
@@ -266,7 +271,7 @@ func clipboardImage() (string, error) {
 // saveImage downloads image at url into a temporary file named with its real extension and returns its path.
 // Server sends images without content type, so opening their URL makes browsers download a file instead.
 func (s *Service) saveImage(url string) (string, error) {
-	data, err := s.download(url)
+	data, err := s.download(context.Background(), url)
 	if err != nil {
 		return "", err
 	}

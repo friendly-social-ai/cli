@@ -1,6 +1,7 @@
 package community
 
 import (
+	"context"
 	"fmt"
 	"image"
 	"log/slog"
@@ -22,6 +23,9 @@ import (
 	"git.getfriend.ly/ai/cli/internal/ui"
 	sdk "git.getfriend.ly/ai/golang-sdk"
 )
+
+// maxDownloads is the number of post images that load at once.
+const maxDownloads = 4
 
 type mode int
 
@@ -149,8 +153,9 @@ type (
 )
 
 // picture is an image or rendered display math of a post. img is nil when the download or render failed. A non-zero
-// id means terminal graphics holds the upload and shows it as a cols x rows placeholder.
+// id means terminal graphics holds the upload and shows it as a cols x rows placeholder. cancel stops the download.
 type picture struct {
+	cancel     context.CancelFunc
 	img        image.Image
 	math       bool
 	done       bool
@@ -200,6 +205,8 @@ type Screen struct {
 	// URL and size.
 	pictures map[string]*picture
 	rendered map[string]string
+	// slots is full while maxDownloads images load
+	slots chan struct{}
 
 	// composing shows the text field above the list. editing is the post it edits, nil for a new post or reply.
 	// replyTo is the post a reply goes to in post mode.
@@ -299,6 +306,7 @@ func New(service *Service, graphics *ui.Graphics, faces *person.Faces, hideImage
 		markdown:   ui.NewMarkdown(),
 		pictures:   make(map[string]*picture),
 		rendered:   make(map[string]string),
+		slots:      make(chan struct{}, maxDownloads),
 		images:     make(map[int]string),
 		mentions:   make(map[string]sdk.UserDetails),
 		drafts:     make(map[sdk.CommunityPostId]sdk.RichDetails),
@@ -839,21 +847,26 @@ func (s Screen) loadPictures() tea.Cmd {
 }
 
 // loadMedia downloads images and renders display math, skipping the ones loaded already. Math needs terminal graphics,
-// since half-blocks are too coarse for it, and shows as text without them.
+// since half-blocks are too coarse for it, and shows as text without them. Images load from the top, maxDownloads at a
+// time, since a thread can have hundreds of large ones.
 func (s Screen) loadMedia(found []medium) tea.Cmd {
 	if s.hideImages {
 		return nil
 	}
 
 	var cmds []tea.Cmd
+	var queues [maxDownloads][]tea.Cmd
+	images := 0
 	for _, m := range found {
 		if _, ok := s.pictures[m.key]; ok || m.math && s.graphics == nil {
 			continue
 		}
 
-		s.pictures[m.key] = &picture{}
+		ctx, cancel := context.WithCancel(context.Background())
+		s.pictures[m.key] = &picture{cancel: cancel}
 		width, rows := s.mediaWidth(), s.imageRows()
-		cmds = append(cmds, func() tea.Msg {
+		load := func() tea.Msg {
+			defer cancel()
 			msg := imageMsg{url: m.key, math: m.math}
 			if m.math {
 				var err error
@@ -861,7 +874,17 @@ func (s Screen) loadMedia(found []medium) tea.Cmd {
 					slog.Warn("math", "err", err)
 				}
 			} else {
-				msg.img, _ = s.service.image(m.key)
+				select {
+				case s.slots <- struct{}{}:
+					defer func() { <-s.slots }()
+				case <-ctx.Done():
+				}
+
+				msg.img, _ = s.service.image(ctx, m.key)
+				// the user left, and may have come back and started it again
+				if ctx.Err() != nil {
+					return nil
+				}
 			}
 
 			// draw or upload the image here, off the update loop, since both take milliseconds
@@ -874,11 +897,24 @@ func (s Screen) loadMedia(found []medium) tea.Cmd {
 					msg.img = msg.img.Bounds()
 				}
 			case msg.img != nil:
+				msg.img = ui.Thumbnail(msg.img)
 				msg.drawing, msg.key = ui.RenderImage(msg.img, width, rows), renderedKey(m.key, width, rows)
 			}
 
 			return router.TargetMsg{Type: screen.TypeCommunity, Inner: msg}
-		})
+		}
+
+		if m.math {
+			cmds = append(cmds, load)
+			continue
+		}
+
+		queues[images%maxDownloads] = append(queues[images%maxDownloads], load)
+		images++
+	}
+
+	for _, queue := range queues {
+		cmds = append(cmds, tea.Sequence(queue...))
 	}
 
 	return tea.Batch(cmds...)
@@ -914,7 +950,8 @@ func (s Screen) place(p *picture) string {
 	return s.graphics.Place(p.id, cols, rows)
 }
 
-// dropPictures forgets pictures the thread doesn't use. It returns the sequence that frees their uploads, for tea.Raw.
+// dropPictures forgets pictures the thread doesn't use and stops their downloads. It returns the sequence that frees
+// their uploads, for tea.Raw.
 func (s Screen) dropPictures() string {
 	keep := make(map[string]bool)
 	for _, m := range s.threadMedia() {
@@ -927,6 +964,7 @@ func (s Screen) dropPictures() string {
 			continue
 		}
 
+		p.cancel()
 		if p.id != 0 {
 			freed.WriteString(s.graphics.Delete(p.id))
 		}
@@ -1973,8 +2011,8 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			return s, nil
 		}
 
-		p := &picture{img: msg.img, math: msg.math, done: true, id: msg.id, cols: msg.cols, rows: msg.rows}
-		s.pictures[msg.url] = p
+		p := s.pictures[msg.url]
+		p.img, p.math, p.done, p.id, p.cols, p.rows = msg.img, msg.math, true, msg.id, msg.cols, msg.rows
 		if msg.drawing != "" {
 			s.rendered[msg.key] = msg.drawing
 		}

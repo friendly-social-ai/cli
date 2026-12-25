@@ -49,6 +49,14 @@ func DecodeImage(data []byte) (image.Image, error) {
 	return downscale(img, maxGraphicsSide), nil
 }
 
+// thumbnailSide is the largest side of a Thumbnail in pixels. RenderImage draws one pixel per column.
+const thumbnailSide = 320
+
+// Thumbnail returns img shrunk to the detail that RenderImage can show, for keeping in memory.
+func Thumbnail(img image.Image) image.Image {
+	return downscale(img, thumbnailSide)
+}
+
 // Round returns the center square of img scaled to side pixels and cut to a circle.
 func Round(img image.Image, side int) image.Image {
 	b := img.Bounds()
