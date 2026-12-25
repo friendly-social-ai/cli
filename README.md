@@ -25,6 +25,8 @@ skip the proxy for this host:
 GONOPROXY=git.getfriend.ly go install git.getfriend.ly/ai/cli/cmd/friendly@main
 ```
 
+`friendly --version` prints the version you have, which ends with the commit.
+
 ### Uninstall
 
 Log out in the app first, which deletes your saved login, feed and drafts. Then delete the binary:

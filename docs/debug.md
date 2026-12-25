@@ -13,7 +13,7 @@ with `tail -f`.
 
 ## What it holds
 
-- The build revision, Go version, OS, `TERM`, `TERM_PROGRAM`, `COLORTERM` and whether tmux runs.
+- The app version, Go version, OS, `TERM`, `TERM_PROGRAM`, `COLORTERM` and whether tmux runs.
 - Each config file with its path, whether it exists, and what it set. It also logs whether images use terminal
   graphics and whether the theme picked dark or light.
 - Every request with its method, host, path, status and duration, or the error it failed with.

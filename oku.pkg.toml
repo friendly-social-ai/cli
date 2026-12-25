@@ -23,7 +23,7 @@ vendor = "go"
 when = [{ os = "darwin" }, { os = "linux" }]
 run = """
 set -eu
-go build -mod=vendor -trimpath -ldflags="-s -w" -o friendly ./cmd/friendly
+go build -mod=vendor -trimpath -ldflags="-s -w -X git.getfriend.ly/ai/cli/internal/version.build={{version}}" -o friendly ./cmd/friendly
 """
 shell = "sh"
 env = { CGO_ENABLED = "0", GOFLAGS = "-buildvcs=false" }
@@ -36,7 +36,7 @@ install = { bin = ["friendly"] }
 [[build.step]]
 when = { os = "windows" }
 run = """
-go build -mod=vendor -trimpath '-ldflags=-s -w' -o friendly.exe ./cmd/friendly
+go build -mod=vendor -trimpath '-ldflags=-s -w -X git.getfriend.ly/ai/cli/internal/version.build={{version}}' -o friendly.exe ./cmd/friendly
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 """
 shell = "pwsh"

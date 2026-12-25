@@ -15,6 +15,8 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
+
+	"git.getfriend.ly/ai/cli/internal/version"
 )
 
 // Level reads FRIENDLY_DEBUG. Empty or 0 is off, 1 logs startup, requests, errors and panics, and 2 adds every
@@ -67,7 +69,7 @@ func Start(level int, path string) (*os.File, error) {
 
 	use(f, level)
 	http.DefaultTransport = transport{base: http.DefaultTransport}
-	slog.Info("start", "revision", revision(), "go", runtime.Version(), "os", runtime.GOOS+"/"+runtime.GOARCH,
+	slog.Info("start", "version", version.String(), "go", runtime.Version(), "os", runtime.GOOS+"/"+runtime.GOARCH,
 		"term", os.Getenv("TERM"), "term_program", os.Getenv("TERM_PROGRAM"), "colorterm", os.Getenv("COLORTERM"),
 		"tmux", os.Getenv("TMUX") != "", "level", level)
 	return f, nil
@@ -82,30 +84,6 @@ func use(w io.Writer, level int) {
 
 	slog.SetDefault(slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: minLevel})))
 	log.SetFlags(0)
-}
-
-// revision returns the commit the binary was built from, with +dirty for uncommitted changes, or unknown.
-func revision() string {
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return "unknown"
-	}
-
-	revision, dirty := "unknown", false
-	for _, setting := range info.Settings {
-		switch setting.Key {
-		case "vcs.revision":
-			revision = setting.Value
-		case "vcs.modified":
-			dirty = setting.Value == "true"
-		}
-	}
-
-	if dirty {
-		revision += "+dirty"
-	}
-
-	return revision
 }
 
 // transport logs every request with its status and duration. It logs the host and path only, so the query, headers

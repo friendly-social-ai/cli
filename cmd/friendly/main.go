@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -27,6 +28,7 @@ import (
 	"git.getfriend.ly/ai/cli/internal/screen/register"
 	"git.getfriend.ly/ai/cli/internal/screen/user"
 	"git.getfriend.ly/ai/cli/internal/ui"
+	"git.getfriend.ly/ai/cli/internal/version"
 	sdk "git.getfriend.ly/ai/golang-sdk"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
@@ -39,6 +41,13 @@ func main() {
 // run starts the app and returns its exit code. With FRIENDLY_DEBUG set, it prints the path of the debug log when it
 // returns, so a bug report can attach the log.
 func run() int {
+	showVersion := flag.Bool("version", false, "print the version and exit")
+	flag.Parse()
+	if *showVersion {
+		fmt.Println("friendly", version.String())
+		return 0
+	}
+
 	level, err := logging.Level()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
