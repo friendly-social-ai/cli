@@ -869,6 +869,10 @@ func (s Screen) loadMedia(found []medium) tea.Cmd {
 			case msg.img != nil && s.graphics != nil:
 				msg.cols, msg.rows = cells(msg.img, m.math, width, rows)
 				msg.id, msg.upload, _ = s.graphics.Upload(msg.img, msg.cols, msg.rows)
+				// the terminal has the pixels now, and resizing needs only the size
+				if msg.id != 0 {
+					msg.img = msg.img.Bounds()
+				}
 			case msg.img != nil:
 				msg.drawing, msg.key = ui.RenderImage(msg.img, width, rows), renderedKey(m.key, width, rows)
 			}

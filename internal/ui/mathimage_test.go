@@ -1,6 +1,10 @@
 package ui
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestDisplayMath(t *testing.T) {
 	tests := []struct {
@@ -107,5 +111,46 @@ func TestRenderMathAccentedText(t *testing.T) {
 		if _, err := RenderMath(tex); err != nil {
 			t.Errorf("RenderMath(%q) = %v", tex, err)
 		}
+	}
+}
+
+// setMathTimeout changes mathTimeout until the test ends.
+func setMathTimeout(t *testing.T, timeout time.Duration) {
+	t.Helper()
+	before := mathTimeout
+	mathTimeout = timeout
+	t.Cleanup(func() { mathTimeout = before })
+}
+
+func TestRenderMathTooLargeFails(t *testing.T) {
+	setMathTimeout(t, time.Minute)
+	for name, tex := range map[string]string{
+		"rule":    `\rule{100000000em}{100000000em}`,
+		"space":   `x \hspace{100000000em} y`,
+		"overlap": strings.Repeat(`\rule{50em}{50em}\hspace{-50em}`, 50),
+	} {
+		if _, err := RenderMath(tex); err == nil {
+			t.Errorf("RenderMath(%s) = nil, want an error", name)
+		}
+	}
+}
+
+func TestRenderMathTooSlowFails(t *testing.T) {
+	setMathTimeout(t, 50*time.Millisecond)
+	if _, err := RenderMath(strings.Repeat("{", 2000) + "x" + strings.Repeat("}", 2000)); err == nil {
+		t.Error("RenderMath() = nil, want an error")
+	}
+
+	setMathTimeout(t, time.Minute)
+	if _, err := RenderMath("x"); err != nil {
+		t.Errorf("RenderMath() after a slow formula = %v", err)
+	}
+}
+
+func TestRenderMathLongEquation(t *testing.T) {
+	setMathTimeout(t, time.Minute)
+	line := `\nabla \cdot \mathbf{E} &= \frac{\rho}{\varepsilon_0} + \int_0^\infty e^{-x^2}\,dx \\ `
+	if _, err := RenderMath(`\begin{aligned}` + strings.Repeat(line, 40) + `\end{aligned}`); err != nil {
+		t.Errorf("RenderMath() = %v", err)
 	}
 }

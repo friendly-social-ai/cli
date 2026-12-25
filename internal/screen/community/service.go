@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"git.getfriend.ly/ai/cli/internal/imagefile"
+	"git.getfriend.ly/ai/cli/internal/ui"
 	sdk "git.getfriend.ly/ai/golang-sdk"
 )
 
@@ -153,12 +154,7 @@ func (s *Service) image(url string) (image.Image, error) {
 		return nil, err
 	}
 
-	img, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, fmt.Errorf("failed to decode image: %w", err)
-	}
-
-	return img, nil
+	return ui.DecodeImage(data)
 }
 
 // transfer counts the bytes of an upload while it runs. size is 0 until the upload starts.

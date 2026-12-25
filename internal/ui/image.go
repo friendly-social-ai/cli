@@ -1,14 +1,53 @@
 package ui
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"image/color"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"math"
 	"strings"
+	"sync"
 
 	"golang.org/x/image/draw"
 )
+
+// maxImagePixels limits the size of a decoded image, enough for a 48 megapixel photo. A small file can hold a huge
+// image, and a pixel takes up to 4 bytes in memory, or 8 with 16-bit colors.
+const maxImagePixels = 50_000_000
+
+// decoding lets one image decode at a time, so a post with many large ones doesn't hold them all in memory.
+var decoding sync.Mutex
+
+// DecodeImage decodes a png, jpeg or gif from the server, shrunk to the size Upload sends to the terminal.
+func DecodeImage(data []byte) (image.Image, error) {
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode image: %w", err)
+	}
+
+	pixels := int64(config.Width) * int64(config.Height)
+	if config.ColorModel == color.RGBA64Model || config.ColorModel == color.NRGBA64Model {
+		pixels *= 2
+	}
+
+	if pixels > maxImagePixels {
+		return nil, fmt.Errorf("image is too large: %dx%d pixels", config.Width, config.Height)
+	}
+
+	decoding.Lock()
+	defer decoding.Unlock()
+
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode image: %w", err)
+	}
+
+	return downscale(img, maxGraphicsSide), nil
+}
 
 // Round returns the center square of img scaled to side pixels and cut to a circle.
 func Round(img image.Image, side int) image.Image {

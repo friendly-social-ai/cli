@@ -4,9 +4,6 @@ package person
 import (
 	"context"
 	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"io"
 	"log/slog"
 	"strings"
@@ -145,7 +142,13 @@ func (f *Faces) download(key faceKey, file *sdk.FileDescriptor) tea.Cmd {
 		}
 		defer body.Close() //nolint:errcheck
 
-		img, _, err := image.Decode(io.LimitReader(body, maxAvatarBytes))
+		data, err := io.ReadAll(io.LimitReader(body, maxAvatarBytes))
+		if err != nil {
+			slog.Warn("avatar", "err", err)
+			return LoadedMsg{key: key}
+		}
+
+		img, err := ui.DecodeImage(data)
 		if err != nil {
 			slog.Warn("avatar", "err", err)
 			return LoadedMsg{key: key}

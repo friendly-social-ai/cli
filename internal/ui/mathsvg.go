@@ -25,6 +25,13 @@ var (
 	pathTokenPattern = regexp.MustCompile(`[A-Za-z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?`)
 )
 
+const (
+	// maxMathPixels limits the size of rendered math. TeX can ask for a rule or space of any size.
+	maxMathPixels = 4_000_000
+	// maxMathDrawn limits the pixels that the shapes of a formula cover together, since they can lie on each other.
+	maxMathDrawn = 10 * maxMathPixels
+)
+
 // tableLineWidth is the width of table lines and frames, which MathJax sets in its stylesheet instead of the SVG.
 const tableLineWidth = 70
 
@@ -144,21 +151,30 @@ func drawSVG(src string, col color.RGBA, scale, margin float64, text *textFonts)
 	}
 
 	toPixels := affine{scale, 0, 0, scale, -ink.min.x * scale, -ink.min.y*scale + margin}
-	w := int(math.Ceil((ink.max.x - ink.min.x) * scale))
-	h := int(math.Ceil((ink.max.y-ink.min.y)*scale + 2*margin))
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	w := math.Ceil((ink.max.x - ink.min.x) * scale)
+	h := math.Ceil((ink.max.y-ink.min.y)*scale + 2*margin)
+	// written so that NaN fails too
+	if !(w*h <= maxMathPixels) {
+		return nil, fmt.Errorf("math is too large to draw: %.0fx%.0f pixels", w, h)
+	}
+
+	img := image.NewRGBA(image.Rect(0, 0, int(w), int(h)))
 	var r vector.Rasterizer
+	drawn := 0
 	for _, s := range shapes {
-		clip := img.Bounds()
-		if s.clip != everywhere {
-			lo, hi := toPixels.apply(s.clip.min), toPixels.apply(s.clip.max)
-			clip = clip.Intersect(image.Rect(int(math.Floor(lo.x)), int(math.Floor(lo.y)), int(math.Ceil(hi.x)), int(math.Ceil(hi.y))))
-		}
-		if clip.Empty() {
+		b := s.bounds()
+		if b.empty() {
 			continue
 		}
 
-		// the rasterizer covers the clip, since Draw puts its origin at the corner of the clip
+		// the rasterizer covers only the shape, since sweeping the whole image for each glyph makes long math slow. Draw
+		// puts its origin at the corner of the clip.
+		lo, hi := toPixels.apply(b.min), toPixels.apply(b.max)
+		clip := img.Bounds().Intersect(image.Rect(int(math.Floor(lo.x)), int(math.Floor(lo.y)), int(math.Ceil(hi.x)), int(math.Ceil(hi.y))))
+		if drawn += clip.Dx() * clip.Dy(); drawn > maxMathDrawn {
+			return nil, errors.New("math has too much to draw")
+		}
+
 		r.Reset(clip.Dx(), clip.Dy())
 		at := toPixels
 		at[4] -= float64(clip.Min.X)

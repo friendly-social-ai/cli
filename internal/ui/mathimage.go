@@ -13,6 +13,7 @@ import (
 	"path"
 	"runtime/debug"
 	"sync"
+	"time"
 
 	"github.com/dop251/goja"
 )
@@ -27,33 +28,49 @@ const (
 	mathMarginPixels = 6
 )
 
+// mathTimeout is how long MathJax may take for one formula. Long equations take a fraction of a second.
+var mathTimeout = 5 * time.Second
+
 // mathjaxFiles holds MathJax bundled by gen_mathjax.go and the glyph ranges of its font, gzipped. MathJax reads LaTeX
 // math like KaTeX on the web, and its New Computer Modern font copies the Computer Modern of KaTeX's fonts.
 //
 //go:embed mathjax
 var mathjaxFiles embed.FS
 
-// mathjax runs MathJax, loaded on the first render. Its runtime isn't safe for concurrent use, so RenderMath holds
-// mu.
+// mathjax runs MathJax, loaded when vm is nil. Its runtime isn't safe for concurrent use, so RenderMath holds mu.
 var mathjax struct {
-	once   sync.Once
 	mu     sync.Mutex
+	vm     *goja.Runtime
 	render func(tex string) (string, error)
-	err    error
+	// slow holds the math that took too long, so it doesn't hold up other math again
+	slow map[string]bool
 	// text holds the system fonts of the render in progress, for measureText
 	text *textFonts
 }
 
 // RenderMath renders TeX display math to an image with MathJax. The theme has no text color, so math is near white
-// on dark terminals and near black on light ones.
-func RenderMath(tex string) (image.Image, error) {
-	mathjax.once.Do(func() { mathjax.err = loadMathJax() })
-	if mathjax.err != nil {
-		return nil, mathjax.err
-	}
-
+// on dark terminals and near black on light ones. Anyone can post math, so math that takes too long, is too large or
+// panics is an error.
+func RenderMath(tex string) (img image.Image, err error) {
 	mathjax.mu.Lock()
 	defer mathjax.mu.Unlock()
+
+	defer func() {
+		if r := recover(); r != nil {
+			mathjax.vm = nil
+			img, err = nil, fmt.Errorf("math panicked: %v", r)
+		}
+	}()
+
+	if mathjax.slow[tex] {
+		return nil, errors.New("math took too long before")
+	}
+
+	if mathjax.vm == nil {
+		if err := loadMathJax(); err != nil {
+			return nil, err
+		}
+	}
 
 	text := &textFonts{}
 	mathjax.text = text
@@ -66,7 +83,18 @@ func RenderMath(tex string) (image.Image, error) {
 		}
 	}()
 
+	vm := mathjax.vm
+	timer := time.AfterFunc(mathTimeout, func() { vm.Interrupt("took too long") })
 	svg, err := mathjax.render(tex)
+	// an interrupt can leave MathJax half way, so the next render loads it again
+	if !timer.Stop() {
+		mathjax.vm = nil
+		if mathjax.slow == nil {
+			mathjax.slow = make(map[string]bool)
+		}
+		mathjax.slow[tex] = true
+	}
+
 	if err != nil {
 		return nil, fmt.Errorf("failed to render math with mathjax: %w", err)
 	}
@@ -125,6 +153,7 @@ func loadMathJax() error {
 		return fmt.Errorf("failed to load mathjax: %w", err)
 	}
 
+	mathjax.vm = vm
 	return nil
 }
 
