@@ -1,10 +1,12 @@
 package register
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"strings"
 
+	"git.getfriend.ly/ai/cli/internal/imagefile"
 	"git.getfriend.ly/ai/cli/internal/screen"
 	"git.getfriend.ly/ai/cli/internal/screen/auth"
 	sdk "git.getfriend.ly/ai/golang-sdk"
@@ -22,7 +24,7 @@ func NewService(client *sdk.Client) *Service {
 	}
 }
 
-func (s *Service) register(nicknameString, descriptionString, interestsString, socialString string) (*sdk.Authorization, error) {
+func (s *Service) register(nicknameString, descriptionString, interestsString, socialString, picture string) (*sdk.Authorization, error) {
 	nickname, err := sdk.NewNickname(nicknameString)
 	if err != nil {
 		return nil, fmt.Errorf("register: failed to create nickname: %w", err)
@@ -48,7 +50,14 @@ func (s *Service) register(nicknameString, descriptionString, interestsString, s
 		}
 	}
 
-	user, err := s.client.Register(context.Background(), nickname, description, interests, nil, socialLink)
+	avatar, err := imagefile.Upload(picture, func(name string, data *bytes.Reader) (*sdk.FileDescriptor, error) {
+		return s.client.PreuploadFile(context.Background(), nil, name, data, data.Size())
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	user, err := s.client.Register(context.Background(), nickname, description, interests, avatar, socialLink)
 	if err != nil {
 		return nil, fmt.Errorf("register: failed to register: %w", err)
 	}

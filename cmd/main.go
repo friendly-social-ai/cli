@@ -92,7 +92,7 @@ func run() int {
 		activity.New(activity.NewService(client), faces),
 		people.New(people.NewService(client), faces),
 		profile.New(profile.NewService(client), faces),
-		register.New(register.NewService(client)),
+		register.New(register.NewService(client), faces),
 		auth.New(auth.NewService(client)),
 		user.New(user.NewService(client), faces),
 	}

@@ -1,6 +1,7 @@
 package profile
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"git.getfriend.ly/ai/cli/internal/imagefile"
 	"git.getfriend.ly/ai/cli/internal/screen"
 	"git.getfriend.ly/ai/cli/internal/screen/auth"
 	sdk "git.getfriend.ly/ai/golang-sdk"
@@ -36,8 +38,8 @@ func (s *Service) get(user *sdk.Authorization) (*sdk.UserDetails, error) {
 }
 
 // edit saves the fields that differ from self. Interests are separated by commas. An empty interests or social link
-// field clears that field.
-func (s *Service) edit(user *sdk.Authorization, self *sdk.UserDetails, nickname, description, interests, social string) error {
+// field clears that field. picture is the path of a new avatar, empty to remove the avatar, or nil to keep it.
+func (s *Service) edit(user *sdk.Authorization, self *sdk.UserDetails, nickname, description, interests, social string, picture *string) error {
 	newNickname, err := sdk.NewNickname(nickname)
 	if err != nil {
 		return fmt.Errorf("profile: failed to create nickname: %w", err)
@@ -71,6 +73,17 @@ func (s *Service) edit(user *sdk.Authorization, self *sdk.UserDetails, nickname,
 	}
 
 	opts = appendIf(opts, link.Value() != self.SocialLink.Value(), sdk.EditSocialLinkOption(link))
+
+	if picture != nil {
+		avatar, err := imagefile.Upload(*picture, func(name string, data *bytes.Reader) (*sdk.FileDescriptor, error) {
+			return s.client.UploadFile(context.Background(), user, name, data, data.Size())
+		})
+		if err != nil {
+			return err
+		}
+
+		opts = append(opts, sdk.EditAvatarOption(avatar))
+	}
 
 	return s.client.EditAccount(context.Background(), user, opts...)
 }

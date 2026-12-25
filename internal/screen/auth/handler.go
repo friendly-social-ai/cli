@@ -264,5 +264,5 @@ func (s Screen) View() string {
 		hint = "we sent a code to " + s.sent
 	}
 
-	return ui.Form(s.width, s.height, "log in", hint, s.content.list)
+	return ui.Form(s.width, s.height, "", "log in", hint, s.content.list)
 }

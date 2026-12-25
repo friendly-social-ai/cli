@@ -9,6 +9,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"git.getfriend.ly/ai/cli/internal/imagefile"
 	"git.getfriend.ly/ai/cli/internal/invite"
 	"git.getfriend.ly/ai/cli/internal/keys"
 	"git.getfriend.ly/ai/cli/internal/person"
@@ -166,6 +167,8 @@ type Screen struct {
 
 		list   *ui.List
 		fields []*ui.Field
+		// avatar is the last of fields
+		avatar *imagefile.Field
 		field  struct {
 			nickname    *ui.Field
 			description *ui.Field
@@ -198,11 +201,13 @@ func New(service *Service, faces *person.Faces) Screen {
 	result.content.field.description.Check = screen.CheckDescription
 	result.content.field.description.Breaks = true
 	result.content.field.interests.Check = screen.CheckInterests
+	result.content.avatar = imagefile.NewField("picture", screen.TypeProfile, faces)
 	result.content.fields = []*ui.Field{
 		result.content.field.nickname,
 		result.content.field.description,
 		result.content.field.interests,
 		result.content.field.social,
+		result.content.avatar.Field,
 	}
 
 	result.content.prompt = ui.FormField("", 0)
@@ -244,6 +249,8 @@ func (s Screen) actions() []ui.Action {
 			{Key: keys.Bind("discard", keys.Common.Confirm), Msg: cancelEditMsg{}},
 			{Key: keys.Bind("keep editing", keys.Common.Cancel), Msg: keepEditingMsg{}},
 		}
+	case s.editing && s.content.avatar.Actions() != nil:
+		return s.content.avatar.Actions()
 	case s.editing:
 		return []ui.Action{
 			{Key: keys.Bind("save", keys.Common.Confirm), Msg: saveMsg{}},
@@ -405,6 +412,7 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.content.field.description.Set(s.self.Description.Value())
 		s.content.field.interests.Set(strings.Join(interests, ", "))
 		s.content.field.social.Set(s.self.SocialLink.Value())
+		preview := s.content.avatar.Reset(s.self.Avatar)
 
 		items := make([]ui.Component, len(s.content.fields))
 		s.original = make([]string, len(s.content.fields))
@@ -413,9 +421,18 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 			s.original[i] = field.Value()
 		}
 
+		items[len(items)-1] = s.content.avatar
 		s.editing = true
 		s.content.list.Reset(items...)
-		return s, nil
+		return s, preview
+	case imagefile.LoadedMsg:
+		return s, s.content.avatar.Show(msg)
+	case tea.PasteMsg:
+		// a file dropped on any field of the form is the new picture
+		if paths := imagefile.Dropped(msg.Content); s.editing && !s.saving && !s.confirmDiscard && paths != nil {
+			focus := s.content.list.SelectFocused(len(s.content.fields) - 1)
+			return s, tea.Batch(focus, s.content.avatar.Pick(paths[0]))
+		}
 	case keepEditingMsg:
 		s.confirmDiscard = false
 		return s, nil
@@ -920,9 +937,14 @@ func (s Screen) save() tea.Cmd {
 	user, self := s.user, s.self
 	nickname, description := s.content.field.nickname.Value(), s.content.field.description.Value()
 	interests, social := s.content.field.interests.Value(), s.content.field.social.Value()
+	var picture *string
+	if path := s.content.avatar.Value(); path != s.original[len(s.original)-1] {
+		picture = &path
+	}
+
 	s.content.status.Busy("saving")
 	return func() tea.Msg {
-		if err := s.service.edit(user, self, nickname, description, interests, social); err != nil {
+		if err := s.service.edit(user, self, nickname, description, interests, social, picture); err != nil {
 			return router.TargetMsg{Type: screen.TypeProfile, Inner: savedMsg{err: err}}
 		}
 
@@ -1013,7 +1035,9 @@ func (s Screen) View() string {
 
 	if s.editing {
 		ui.FitFields(s.content.fields, s.width)
-		return ui.Form(s.width, s.height, "edit profile", "separate interests with commas", s.content.list)
+		face := s.content.avatar.Face(s.content.field.nickname.Value(), s.self)
+		view := ui.Form(s.width, s.height, face, "edit profile", "separate interests with commas", s.content.list)
+		return s.content.avatar.Over(view, s.content.list.Line(len(s.content.fields)-1), s.width, s.height)
 	}
 
 	if s.self == nil {

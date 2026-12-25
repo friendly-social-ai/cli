@@ -83,7 +83,7 @@ func NewFaces(client *sdk.Client, graphics *ui.Graphics) *Faces {
 // View draws the avatar of user, or their initials until it loads. The first call for an avatar queues its download.
 func (f *Faces) View(user *sdk.UserDetails, size Size) string {
 	if user == nil {
-		return initials("?", 0, size)
+		return Initials("?", 0, size)
 	}
 
 	if f.graphics != nil && user.Avatar != nil {
@@ -103,7 +103,7 @@ func (f *Faces) View(user *sdk.UserDetails, size Size) string {
 		}
 	}
 
-	return initials(user.Nickname.Value(), user.Id.Value(), size)
+	return Initials(user.Nickname.Value(), user.Id.Value(), size)
 }
 
 // Wait returns the command that delivers WantedMsg once a drawn avatar needs its download.
@@ -160,6 +160,30 @@ func (f *Faces) download(key faceKey, file *sdk.FileDescriptor) tea.Cmd {
 	}
 }
 
+// Preview uploads img as a small avatar. It returns the image ID and the sequence that sends it to the terminal, or 0
+// when the terminal has no graphics.
+func (f *Faces) Preview(img image.Image) (uint32, string) {
+	if f.graphics == nil {
+		return 0, ""
+	}
+
+	id, upload, err := f.graphics.Upload(ui.Round(img, Small.Cols*32), Small.Cols, Small.Rows)
+	if err != nil {
+		slog.Warn("avatar preview", "err", err)
+	}
+
+	return id, upload
+}
+
+// Forget returns the command that frees a preview.
+func (f *Faces) Forget(id uint32) tea.Cmd {
+	if id == 0 {
+		return nil
+	}
+
+	return tea.Raw(f.graphics.Delete(id))
+}
+
 // Beside puts the small avatar of user to the left of body. A shorter body gets empty lines, so the picture isn't cut.
 func (f *Faces) Beside(user *sdk.UserDetails, body string) string {
 	face := strings.Split(f.View(user, Small), "\n")
@@ -185,9 +209,9 @@ var tints = []string{"#8FB8DE", "#E0A872", "#9CC79A", "#D79AC0", "#C9B867", "#8F
 // ink is the color of initials on a tint.
 const ink = "#1B1B1B"
 
-// initials draws the first letters of the first two words of name on the tint of user id. The small size takes only
+// Initials draws the first letters of the first two words of name on the tint of user id. The small size takes only
 // its first line.
-func initials(name string, id int64, size Size) string {
+func Initials(name string, id int64, size Size) string {
 	letters := ""
 	for i, word := range strings.Fields(name) {
 		if i == 2 {

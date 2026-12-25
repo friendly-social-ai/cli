@@ -80,5 +80,5 @@ func (s Screen) View() string {
 	}
 
 	s.content.list.SetWidth(min(s.width-4, ui.FormWidth))
-	return ui.Form(s.width, s.height, "welcome to friendly", "a small network for you and your friends", s.content.list)
+	return ui.Form(s.width, s.height, "", "welcome to friendly", "a small network for you and your friends", s.content.list)
 }

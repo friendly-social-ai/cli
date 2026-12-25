@@ -1,12 +1,9 @@
-// Package imagefile reads image files that the user picks for posts.
+// Package imagefile reads image files that the user picks: images for posts and avatars.
 package imagefile
 
 import (
 	"fmt"
 	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"io/fs"
 	"net/url"
 	"os"

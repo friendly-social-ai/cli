@@ -28,10 +28,31 @@ func FitFields(fields []*Field, width int) {
 	}
 }
 
-// Form renders title and hint over list in the middle of a width x height area. A list that doesn't fit scrolls.
-func Form(width, height int, title, hint string, list *List) string {
+// Form renders title and hint over list in the middle of a width x height area, with face to the left of them unless it
+// is empty. A list that doesn't fit scrolls.
+func Form(width, height int, face, title, hint string, list *List) string {
 	inner := min(width-4, FormWidth)
-	head := lipgloss.NewStyle().Width(inner).PaddingLeft(2).Render(BoldStyle.Render(title) + "\n" + MutedStyle.Render(hint))
+	gutter := 0
+	if face != "" {
+		gutter = lipgloss.Width(face) + 2
+	}
+
+	head := lipgloss.NewStyle().Width(inner - gutter).PaddingLeft(2).Render(BoldStyle.Render(title) + "\n" + MutedStyle.Render(hint))
+	if face != "" {
+		// the picture breaks when lipgloss restyles its cells
+		rows, lines := strings.Split(face, "\n"), strings.Split(head, "\n")
+		for i := range lines {
+			row := strings.Repeat(" ", gutter-2)
+			if i < len(rows) {
+				row = rows[i]
+			}
+
+			lines[i] = "  " + row + lines[i]
+		}
+
+		head = strings.Join(lines, "\n")
+	}
+
 	list.SetHeight(max(height-lipgloss.Height(head)-1, 3))
 	view := head + "\n\n" + list.View()
 

@@ -3,7 +3,9 @@ package register
 import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
+	"git.getfriend.ly/ai/cli/internal/imagefile"
 	"git.getfriend.ly/ai/cli/internal/keys"
+	"git.getfriend.ly/ai/cli/internal/person"
 	"git.getfriend.ly/ai/cli/internal/router"
 	"git.getfriend.ly/ai/cli/internal/screen"
 	"git.getfriend.ly/ai/cli/internal/screen/auth"
@@ -35,14 +37,16 @@ type Screen struct {
 			interests   *ui.Field
 			social      *ui.Field
 		}
+		// avatar is the last of fields
+		avatar *imagefile.Field
 	}
 
 	width  int
 	height int
 }
 
-// New creates new Screen from Service.
-func New(service *Service) Screen {
+// New creates new Screen from Service, which draws the avatar with faces.
+func New(service *Service, faces *person.Faces) Screen {
 	result := Screen{
 		service: service,
 	}
@@ -58,11 +62,13 @@ func New(service *Service) Screen {
 	result.content.field.interests.Check = screen.CheckInterests
 	result.content.field.interests.Raw().Placeholder = "go, climbing, coffee"
 
+	result.content.avatar = imagefile.NewField("picture (optional)", screen.TypeRegister, faces)
 	result.content.fields = []*ui.Field{
 		result.content.field.nickname,
 		result.content.field.description,
 		result.content.field.interests,
 		result.content.field.social,
+		result.content.avatar.Field,
 	}
 
 	result.content.status = ui.NewStatus()
@@ -70,7 +76,8 @@ func New(service *Service) Screen {
 		result.content.field.nickname,
 		result.content.field.description,
 		result.content.field.interests,
-		result.content.field.social)
+		result.content.field.social,
+		result.content.avatar)
 
 	return result
 }
@@ -88,6 +95,10 @@ func (s Screen) Init() tea.Cmd {
 func (s Screen) actions() []ui.Action {
 	if s.submitting {
 		return nil
+	}
+
+	if actions := s.content.avatar.Actions(); actions != nil {
+		return actions
 	}
 
 	next := ui.Action{Key: keys.Bind("next", keys.Common.Confirm), Msg: nextMsg{}}
@@ -117,10 +128,11 @@ func (s Screen) submit() tea.Cmd {
 	description := s.content.field.description.Value()
 	interests := s.content.field.interests.Value()
 	social := s.content.field.social.Value()
+	picture := s.content.avatar.Value()
 
 	s.content.status.Busy("creating your account")
 	return func() tea.Msg {
-		user, err := s.service.register(nickname, description, interests, social)
+		user, err := s.service.register(nickname, description, interests, social, picture)
 		if err != nil {
 			return screen.ErrorMsg{Value: err}
 		}
@@ -129,8 +141,8 @@ func (s Screen) submit() tea.Cmd {
 	}
 }
 
-// reset clears the form.
-func (s *Screen) reset() {
+// reset clears the form. The command frees the preview of the picture.
+func (s *Screen) reset() tea.Cmd {
 	for _, field := range s.content.fields {
 		field.Set("")
 	}
@@ -138,6 +150,7 @@ func (s *Screen) reset() {
 	s.submitting = false
 	s.content.list.Select(0)
 	s.content.status.Set("")
+	return s.content.avatar.Reset(nil)
 }
 
 func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
@@ -145,6 +158,14 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 	case ui.ActionMsg:
 		if action := ui.Dispatch(s.actions(), msg); action != nil {
 			return s, screen.Send(action)
+		}
+	case imagefile.LoadedMsg:
+		return s, s.content.avatar.Show(msg)
+	case tea.PasteMsg:
+		// a file dropped on any field of the form is the picture
+		if paths := imagefile.Dropped(msg.Content); !s.submitting && paths != nil {
+			focus := s.content.list.SelectFocused(len(s.content.fields) - 1)
+			return s, tea.Batch(focus, s.content.avatar.Pick(paths[0]))
 		}
 	case nextMsg:
 		if cursor := s.content.list.Cursor(); cursor < len(s.content.fields)-1 {
@@ -168,11 +189,9 @@ func (s Screen) Update(msg tea.Msg) (screen.Model, tea.Cmd) {
 		s.width = msg.Width
 		s.height = msg.Height
 	case auth.LogoutMsg:
-		s.reset()
-		return s, nil
+		return s, s.reset()
 	case auth.LoginMsg:
-		s.reset()
-		return s, screen.Send(screen.ChangeMsg{NewType: screen.TypeCommunity})
+		return s, tea.Batch(s.reset(), screen.Send(screen.ChangeMsg{NewType: screen.TypeCommunity}))
 	case screen.ErrorMsg:
 		s.submitting = false
 		s.content.status.Set(ui.DangerStyle.Render(screen.ErrorText(msg.Value)))
@@ -199,5 +218,7 @@ func (s Screen) Status() *ui.Status {
 
 func (s Screen) View() string {
 	ui.FitFields(s.content.fields, s.width)
-	return ui.Form(s.width, s.height, "create an account", "link an email later, so you can log back in", s.content.list)
+	face := s.content.avatar.Face(s.content.field.nickname.Value(), nil)
+	view := ui.Form(s.width, s.height, face, "create an account", "link an email later, so you can log back in", s.content.list)
+	return s.content.avatar.Over(view, s.content.list.Line(len(s.content.fields)-1), s.width, s.height)
 }
