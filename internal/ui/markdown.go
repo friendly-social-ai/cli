@@ -74,7 +74,8 @@ func (m *Markdown) Render(text string, width int) string {
 		m.renderers[width] = renderer
 	}
 
-	out, err := renderer.Render(mathText(text))
+	// a tab takes no cells when measured, and the program renderer drops it
+	out, err := renderer.Render(mathText(strings.ReplaceAll(text, "\t", "    ")))
 	if err != nil {
 		return text
 	}
